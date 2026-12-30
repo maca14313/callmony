@@ -176,36 +176,15 @@ fun RecentsScreen() {
         if (callLogPerm == PermState.UNKNOWN) AppStore.loadSystemCalls()
     }
 
-    /* per-contact balances (entries + open post-to-ledger lists) */
+    /* per-contact balances (entries + open post-to-ledger lists), the same
+       figures General and the contact page show */
     val balances = remember(entries, lists) {
-        val map = mutableMapOf<String, Double>()
-        entries.forEach { e ->
-            if (e.deletedAt != null || !e.ownerId.startsWith("c:")) return@forEach
-            val id = e.ownerId.substring(2)
-            val signed = (if (e.type == "credit") 1 else -1) * (e.amount - e.payments.sumOf { it.amount })
-            map[id] = (((map[id] ?: 0.0) + signed) * 100).roundToLong() / 100.0
-        }
-        lists.forEach { l ->
-            if (l.deletedAt != null || !l.ownerId.startsWith("c:") || !l.postToLedger) return@forEach
-            val id = l.ownerId.substring(2)
-            val pending = listTotals(l).pending
-            map[id] = (((map[id] ?: 0.0) + pending) * 100).roundToLong() / 100.0
-        }
-        map
+        com.callmony.lib.ownerBalances(entries, lists)
+            .filter { it.key.startsWith("c:") && abs(it.value) > 0.005 }
+            .mapKeys { it.key.substring(2) }
     }
-
-    /* v1.6.34 — the two headline sums are REMEMBERED on `entries` (they
-       used to rescan the whole entries list twice on EVERY recomposition —
-       any state flip on this screen re-summed the ledger; with a busy book
-       that is real work per frame — "make the app the fastest app ever"). */
-    val owedToYou = remember(entries) {
-        entries.filter { it.deletedAt == null && it.ownerId.startsWith("c:") && it.type == "credit" }
-            .sumOf { it.amount - it.payments.sumOf { p -> p.amount } }
-    }
-    val youOwe = remember(entries) {
-        entries.filter { it.deletedAt == null && it.ownerId.startsWith("c:") && it.type == "debit" }
-            .sumOf { it.amount - it.payments.sumOf { p -> p.amount } }
-    }
+    val owedToYou = remember(balances) { balances.values.filter { it > 0 }.sum() }
+    val youOwe = remember(balances) { -balances.values.filter { it < 0 }.sum() }
 
     /* unified rows from the system call log.
        v1.6.14 FIX: `contacts` is a key (RN parity — its useMemo deps are
@@ -280,7 +259,7 @@ fun RecentsScreen() {
        FLAT (grouping by day fights an alphabetical list); every other view
        keeps the day headers exactly as before. */
     val flatSort = oweTab != "all" && oweNameSort != "default"
-    val items = remember(filtered, flatSort) {
+    val items = remember(filtered, flatSort, AppStore.state.settings.language) {
         val out = mutableListOf<Any>()
         if (flatSort) {
             out.addAll(filtered)
@@ -298,7 +277,7 @@ fun RecentsScreen() {
         out
     }
     val pagedItems = remember(items, page) { items.take(page * PAGE) }
-    val hasMore = pagedItems.size < items.size
+    val hasMore by androidx.compose.runtime.rememberUpdatedState(pagedItems.size < items.size)
 
     /* infinite scroll trigger */
     LaunchedEffect(listState) {
@@ -319,7 +298,7 @@ fun RecentsScreen() {
         else sheetRow = row
     }
 
-    fun onCall(phone: String) { Calls.placeCall(phone) }
+    fun onCall(phone: String) { Calls.placeCallWithToast(phone) }
     fun onWhatsApp(phone: String) { Messengers.waLink(phone) }
     fun onSMS(phone: String) { Messengers.smsLink(phone) }
     fun onToggleFav(recordID: String) { AppStore.toggleFavorite(recordID) }
@@ -374,14 +353,12 @@ fun RecentsScreen() {
         // credit summary strip — three slim stat cards
         if (owedToYou > 0.005 || youOwe > 0.005) {
             Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                StatCard("arrow-bottom-left", C.green, t("cd.toReceive"), abs(owedToYou), C.card, C, Modifier.weight(1f))
-                StatCard("arrow-top-right", C.red, t("cd.toPay"), -abs(youOwe), C.card, C, Modifier.weight(1f))
-                StatCard("scale-balance", C.brand, t("lg.net"), abs(owedToYou) - abs(youOwe), C.brandSoft, C, Modifier.weight(1f))
+                StatCard(t("cd.toReceive"), owedToYou, Modifier.weight(1f))
+                StatCard(t("cd.toPay"), -youOwe, Modifier.weight(1f))
+                StatCard(t("lg.net"), owedToYou - youOwe, Modifier.weight(1f))
             }
         }
         // contacts-locked row
@@ -409,51 +386,47 @@ fun RecentsScreen() {
                 )
             }
         }
-        // favorites strip
-        // v1.6.36 (user report: “the container needs a little bit padding
-        // in x direction and there is too much margin in x direction
-        // between the cercle favourite contacts”): the strip gets a real
-        // horizontal inset (it used to start flush at the screen edge) and
-        // the circles tighten from an 18dp visual gap (14dp spacing + the
-        // 62dp column's slack) to a clean 8dp — the strip reads as one row
-        // of close friends, not scattered bubbles.
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).padding(top = 8.dp)) {
-            ScrollRow {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        // favourites strip
+        if (favContacts.isNotEmpty()) {
+            ScrollRow(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     favContacts.forEach { c ->
                         Column(
-                            Modifier.width(58.dp).clickable { UiStore.open(Overlay.Contact(c.recordID)) },
+                            Modifier.width(64.dp).clip(RoundedCornerShape(12.dp))
+                                .clickable { UiStore.open(Overlay.Contact(c.recordID)) }
+                                .padding(vertical = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Box(
-                                Modifier
-                                    .size(58.dp)
-                                    .clip(CircleShape)
-                                    .border(2.dp, C.brandSoft, CircleShape)
-                                    .padding(3.dp),
-                            ) { Avatar(c, size = 52) }
+                            Avatar(c, size = 52)
                             Text(
-                                (c.givenName.ifEmpty { c.displayName }).split(" ").firstOrNull() ?: "?",
-                                fontSize = 13.sp,
-                                color = C.sub,
+                                displayName(c).split(" ").first(),
+                                fontSize = F.tiny.sp,
+                                color = C.ink,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(top = 4.dp),
+                                modifier = Modifier.padding(top = 5.dp),
                             )
                         }
                     }
                 }
             }
         }
-        // owe chips row — THE TWO TABS (v1.6.30: toggleable — tapping the
-        // active one returns to "all"; they no longer collide with the
-        // direction filter chips)
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Chip(compact = true, icon = "arrow-bottom-left", label = t("cd.theyOweYou"), active = oweTab == "theyOwe", onPress = { oweTab = if (oweTab == "theyOwe") "all" else "theyOwe" })
-            Chip(compact = true, icon = "arrow-top-right", label = t("cd.youOweThem"), active = oweTab == "youOwe", onPress = { oweTab = if (oweTab == "youOwe") "all" else "youOwe" })
+        // one filter row, pinned above the list
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            ScrollRow(Modifier.weight(1f)) {
+                Row(Modifier.padding(start = 16.dp, end = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Chip(t("act.all"), compact = true, active = filter == "all" && oweTab == "all", onPress = { filter = "all"; oweTab = "all" })
+                    Chip(t("cd.missed"), compact = true, count = missedCount, active = filter == "missed", onPress = { filter = if (filter == "missed") "all" else "missed" })
+                    Chip(t("cd.theyOweYou"), compact = true, active = oweTab == "theyOwe", onPress = { oweTab = if (oweTab == "theyOwe") "all" else "theyOwe" })
+                    Chip(t("cd.youOweThem"), compact = true, active = oweTab == "youOwe", onPress = { oweTab = if (oweTab == "youOwe") "all" else "youOwe" })
+                    Chip(t("cd.incoming"), compact = true, active = filter == "incoming", onPress = { filter = if (filter == "incoming") "all" else "incoming" })
+                    Chip(t("cd.outgoing"), compact = true, active = filter == "outgoing", onPress = { filter = if (filter == "outgoing") "all" else "outgoing" })
+                    Chip(t("cd.favorites"), compact = true, active = filter == "favorites", onPress = { filter = if (filter == "favorites") "all" else "favorites" })
+                }
+            }
+            Box(Modifier.padding(end = 10.dp)) {
+                IconBtn("account-plus-outline", { UiStore.open(Overlay.ContactNew()) }, size = 40, color = C.brand)
+            }
         }
         // v1.6.34 — THE OWE-TAB FILTER TABS. The v1.6.30/33 row of
         // call-direction chips under the owe buttons is GONE (user report:
@@ -494,29 +467,6 @@ fun RecentsScreen() {
                 }
             }
         }
-        // fallback filter row when the list is empty — v1.6.34: only in
-        // the "all" view (inside an owe tab the sub-filter chips own the
-        // row above; stacking the direction chips again is the exact
-        // report)
-        if (items.isEmpty() && oweTab == "all") {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DayFilters(filter, { filter = it }, missedCount)
-                Spacer(Modifier.weight(1f))
-                // v1.6.36 — the add-contact icon styled like its chip
-                // neighbours (see DayHeader)
-                Chip(
-                    iconOnly = true,
-                    icon = "account-plus",
-                    label = t("cd.createContact"),
-                    tint = C.brand,
-                    onPress = { UiStore.open(Overlay.ContactNew()) },
-                )
-            }
-        }
-        // the list
         Box(Modifier.weight(1f)) {
             // v1.6.19 — THE WELCOME-SCREEN FREEZE FIX. The old condition
             // (callLogPerm == UNKNOWN && systemCalls.isEmpty()) rendered an
@@ -559,13 +509,9 @@ fun RecentsScreen() {
                     pagedItems = pagedItems,
                     balances = balances,
                     countryCode = countryCode,
-                    filter = filter,
-                    missedCount = missedCount,
-                    onFilter = { filter = it },
                     // v1.6.34 — inside an owe tab the sticky header drops
                     // its direction chips (the sub-filter chips own filtering
                     // there; stacking both rows was the user report)
-                    showHeaderFilters = oweTab == "all",
                     listState = listState,
                     onTap = ::onTap,
                     onLongPress = { sheetRow = it },
@@ -577,7 +523,16 @@ fun RecentsScreen() {
                     onCreateContact = ::onCreateContact,
                     onDetail = ::onDetail,
                     onPickNumber = { callOptsRow = it },
-                    onRefresh = { AppStore.loadSystemCalls(true) },
+                    onRefresh = {
+                        refreshing = true
+                        AppStore.loadSystemCalls(true)
+                        AppStore.scope.launch(kotlinx.coroutines.Dispatchers.Main) {
+                            kotlinx.coroutines.delay(600)
+                            var n = 0
+                            while (AppStore.state.callLogBusy && n++ < 40) kotlinx.coroutines.delay(100)
+                            refreshing = false
+                        }
+                    },
                     refreshing = refreshing,
                 )
             }
@@ -620,7 +575,7 @@ fun RecentsScreen() {
                     val isFav = favNumber != null && recordID != null &&
                         p.number.replace(Regex("\\D"), "") == favNumber.replace(Regex("\\D"), "")
                     PressableRow(
-                        onClick = { callOptsRow = null; Calls.placeCall(p.number) },
+                        onClick = { callOptsRow = null; Calls.placeCallWithToast(p.number) },
                         onLongClick = { Platform.share.copyText(p.number); Toasts.toast(t("act.copied")) },
                     ) {
                         Row(
@@ -655,7 +610,7 @@ fun RecentsScreen() {
                                     color = if (isFav) Color(0xFFb97d10) else C.faint,
                                 )
                             }
-                            IconBtn("phone-outline", { callOptsRow = null; Calls.placeCall(p.number) }, size = 30)
+                            IconBtn("phone-outline", { callOptsRow = null; Calls.placeCallWithToast(p.number) }, size = 30)
                         }
                     }
                 }
@@ -778,30 +733,11 @@ fun RecentsScreen() {
 }
 
 @Composable
-private fun StatCard(icon: String, tint: Color, label: String, value: Double, bg: Color, C: com.callmony.theme.ThemeColors, modifier: Modifier = Modifier) {
-    Column(
-        modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(bg)
-            .border(1.dp, C.line, RoundedCornerShape(12.dp))
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            MdiIcon(icon, 10, tint)
-            Text(label, fontSize = 10.sp, color = if (tint == C.brand) C.brand else C.sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Money(value = value, colorize = true, size = 12, weight = FontWeight.ExtraBold, compact = true)
-    }
-}
-
-@Composable
-private fun DayFilters(filter: String, onSet: (String) -> Unit, missedCount: Int) {
-    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-        Chip(compact = true, label = t("act.all"), active = filter == "all", onPress = { onSet("all") })
-        Chip(iconOnly = true, icon = "phone-missed", label = t("cd.missed"), count = missedCount, danger = filter != "missed" && missedCount > 0, active = filter == "missed", onPress = { onSet("missed") })
-        Chip(iconOnly = true, icon = "phone-incoming", label = t("cd.incoming"), active = filter == "incoming", onPress = { onSet("incoming") })
-        Chip(iconOnly = true, icon = "phone-outgoing", label = t("cd.outgoing"), active = filter == "outgoing", onPress = { onSet("outgoing") })
-        Chip(iconOnly = true, icon = "star", label = t("cd.favorites"), active = filter == "favorites", onPress = { onSet("favorites") })
+private fun StatCard(label: String, value: Double, modifier: Modifier = Modifier) {
+    val C = C()
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(label, fontSize = F.tiny.sp, color = C.sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        com.callmony.ui.kit.BigMoney(value, size = 17, colorize = true)
     }
 }
 
@@ -906,16 +842,12 @@ private fun oweAmountLabel(n: Double): String {
     return i.reversed().chunked(3).joinToString(",").reversed()
 }
 
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun CallList(
     pagedItems: List<Any>,
     balances: Map<String, Double>,
     countryCode: String,
-    filter: String,
-    missedCount: Int,
-    onFilter: (String) -> Unit,
-    showHeaderFilters: Boolean,
     listState: LazyListState,
     onTap: (CallRow) -> Unit,
     onLongPress: (CallRow) -> Unit,
@@ -931,6 +863,11 @@ private fun CallList(
     refreshing: Boolean,
 ) {
     val C = C()
+    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize(),
+    ) {
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)
@@ -945,7 +882,7 @@ private fun CallList(
                 // chips while the call cards scroll — RN parity
                 // (FlatList stickyHeaderIndices).
                 is String -> stickyHeader(key = "D-$item") {
-                    DayHeader(item, filter, onFilter, missedCount, showHeaderFilters)
+                    DayHeader(item)
                 }
                 is CallRow -> item(key = item.key) {
                     CallCard(
@@ -967,37 +904,19 @@ private fun CallList(
             }
         }
     }
+    }
 }
 
 @Composable
-private fun DayHeader(label: String, filter: String, onFilter: (String) -> Unit, missedCount: Int, showFilters: Boolean = true) {
+private fun DayHeader(label: String) {
     val C = C()
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(C.canvas)
-            .padding(vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, fontSize = 13.sp, color = C.sub, fontWeight = FontWeight.SemiBold)
-        // v1.6.36 (user report: “make the add contact icon that is in the
-        // recents beside the date just like it friends in the right side
-        // but it should remain in the left side like it is now”) — the ＋
-        // keeps its LEFT slot beside the date, but is now a REAL icon-chip
-        // with the same soft pill background its right-side neighbours
-        // (the DayFilters chips) carry, instead of a naked floating glyph.
-        Box(Modifier.padding(start = 6.dp)) {
-            Chip(
-                iconOnly = true,
-                icon = "account-plus",
-                label = t("cd.createContact"),
-                tint = C.brand,
-                onPress = { UiStore.open(Overlay.ContactNew()) },
-            )
-        }
-        Spacer(Modifier.weight(1f))
-        if (showFilters) DayFilters(filter, onFilter, missedCount)
-    }
+    Text(
+        label,
+        fontSize = F.tiny.sp,
+        color = C.sub,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.fillMaxWidth().background(C.canvas).padding(top = 8.dp, bottom = 6.dp),
+    )
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -1090,90 +1009,71 @@ fun CallCard(
                     .clip(RoundedCornerShape(14.dp))
                     .background(C.card)
                     .border(1.dp, C.line, RoundedCornerShape(14.dp))
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(start = 12.dp, end = 8.dp, top = 9.dp, bottom = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Box(Modifier.size(44.dp).clip(CircleShape).border(1.5.dp, C.brandSoft, CircleShape).padding(2.dp)) {
-                    Avatar(row.contact, size = 38)
+                if (row.contact != null) Avatar(row.contact, size = 42)
+                else Box(Modifier.size(42.dp).clip(CircleShape).background(C.chip), contentAlignment = Alignment.Center) {
+                    MdiIcon("account-outline", 22, C.sub)
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         title,
-                        fontSize = 15.sp,
+                        fontSize = F.body.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (row.direction == "missed") C.red else C.ink,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        MdiIcon(meta.first, 13, meta.second)
-                        // v1.6.15: "(3)" badge for back-to-back runs from one
-                        // number; v1.6.36: every direction collapse carries it,
-                        // tinted by the headline call's direction colour
+                        MdiIcon(meta.first, 14, meta.second)
                         if (row.count > 1) {
-                            Text(
-                                "(${row.count})",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = meta.second,
-                            )
+                            Text("(${row.count})", fontSize = F.tiny.sp, fontWeight = FontWeight.SemiBold, color = meta.second)
                         }
                         Text(
                             ft(row.at) + if (row.duration > 0) " · ${durationStr(row.duration)}" else "",
-                            fontSize = 12.sp,
+                            fontSize = F.tiny.sp,
                             color = C.sub,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (balance != 0.0) {
-                        Row(
-                            Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(if (balance > 0) Color(0x2116a085) else Color(0x1dd64545))
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            MdiIcon(if (balance > 0) "arrow-bottom-left" else "arrow-top-right", 10, if (balance > 0) C.green else C.red)
-                            Money(value = balance, colorize = true, signed = true, size = 11, compact = true)
+                    if (abs(balance) > 0.005) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             Text(
-                                "· ${if (balance > 0) t("cd.theyOweYou") else t("cd.youOweThem")}",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (balance > 0) C.green else C.red,
+                                if (balance > 0) t("cd.theyOweYou") else t("cd.youOweThem"),
+                                fontSize = F.tiny.sp,
+                                color = C.sub,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
                             )
+                            Money(value = abs(balance) * if (balance > 0) 1 else -1, colorize = true, size = F.tiny, compact = true)
                         }
-                    } else if (hasRealNumber) {
-                        Text(prettyPhone(row.phone, countryCode), fontSize = 12.sp, color = C.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    } else if (distinctNumbers.size > 1) {
+                        // which of this person's numbers it was
+                        Text(prettyPhone(row.phone, countryCode), fontSize = F.tiny.sp, color = C.sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(relTime(row.at), fontSize = 12.sp, color = C.faint)
-                    if (hasRealNumber) {
-                        Box(
-                            Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(C.brandSoft)
-                                .combinedClickable(
-                                    onClick = { onCall(callNumber) },
-                                    onLongClick = {
-                                        // v1.6.26 — hold the call button: pick
-                                        // WHICH number to call when the contact
-                                        // has more than one.
-                                        if (distinctNumbers.size > 1) {
-                                            vibrate(longArrayOf(20))
-                                            onPickNumber(row)
-                                        } else onCall(callNumber)
-                                    },
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) { MdiIcon("phone-outline", 18, C.brand) }
-                    }
+                if (hasRealNumber) {
+                    Box(
+                        Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(C.chip)
+                            .combinedClickable(
+                                onClick = { onCall(callNumber) },
+                                // hold: pick which number when there are several
+                                onLongClick = {
+                                    if (distinctNumbers.size > 1) {
+                                        vibrate(longArrayOf(20))
+                                        onPickNumber(row)
+                                    } else onCall(callNumber)
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) { MdiIcon("phone", 19, C.brand) }
                 }
             }
         }
@@ -1349,7 +1249,7 @@ fun CallRowSheet(row: CallRow, onClose: () -> Unit, onDelete: (() -> Unit)?) {
                                     phone = p,
                                     isFav = isFav,
                                     countryCode = countryCode,
-                                    onCall = { onClose(); Calls.placeCall(p.number) },
+                                    onCall = { onClose(); Calls.placeCallWithToast(p.number) },
                                     onCopy = {
                                         Platform.share.copyText(p.number)
                                         Toasts.toast(t("cd.numberCopied"))
@@ -1371,7 +1271,7 @@ fun CallRowSheet(row: CallRow, onClose: () -> Unit, onDelete: (() -> Unit)?) {
                 }
             }
             val actions = buildList {
-                add(Triple("phone", t("act.call"), C.ink) to { if (hasRealNumber) Calls.placeCall(callNumber) })
+                add(Triple("phone", t("act.call"), C.ink) to { if (hasRealNumber) Calls.placeCallWithToast(callNumber) })
                 add(Triple("whatsapp", t("act.whatsapp"), C.ink) to { if (hasRealNumber) Messengers.waLink(callNumber) })
                 add(Triple("message-text-outline", t("act.sms"), C.ink) to { if (hasRealNumber) Messengers.smsLink(callNumber) })
                 add(Triple("content-copy", t("cd.copyNumber"), C.ink) to {

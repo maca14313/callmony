@@ -79,6 +79,7 @@ import com.callmony.ui.kit.C
 import com.callmony.ui.kit.Card
 import com.callmony.ui.kit.Chip
 import com.callmony.ui.kit.EmptyState
+import com.callmony.ui.kit.Confirm
 import com.callmony.ui.kit.IconBtn
 import com.callmony.ui.kit.MdiIcon
 import com.callmony.ui.kit.Money
@@ -242,7 +243,7 @@ fun SearchOverlay() {
                     textStyle = TextStyle(fontSize = 16.sp, color = C.ink),
                     cursorBrush = SolidColor(C.brand),
                     modifier = Modifier.weight(1f).focusRequester(fieldFocus),
-                    decorationBox = { inner -> if (query.isEmpty()) Text(t("sr.placeholder"), fontSize = 16.sp, color = C.faint) else inner() },
+                    decorationBox = { inner -> Box { if (query.isEmpty()) Text(t("sr.placeholder"), fontSize = 16.sp, color = C.faint, maxLines = 1); inner() } },
                 )
                 if (query.isNotEmpty()) {
                     Box(Modifier.clip(CircleShape).clickable { query = "" }) { MdiIcon("close", 16, C.faint, Modifier.padding(4.dp)) }
@@ -306,7 +307,7 @@ fun SearchOverlay() {
                     }
                 }
                 matchedContacts.isEmpty() && entries.isEmpty() && lists.isEmpty() && notes.isEmpty() && reminders.isEmpty() && banks.isEmpty() -> {
-                    item { EmptyState(icon = "magnify", title = t("sr.noResultsFor"), hint = debounced) }
+                    item { EmptyState(icon = "magnify", title = t("sr.noResultsFor", mapOf("q" to debounced.trim())), hint = t("sr.tryHint")) }
                 }
             }
             if (matchedContacts.isNotEmpty() && showContacts) {
@@ -354,7 +355,7 @@ fun SearchOverlay() {
                         PressableRow(onClick = { UiStore.open(Overlay.EntryEdit(e.id, e.ownerId)) }) {
                             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 MdiIcon("book-outline", 18, C.sub)
-                                Text("${e.kind ?: e.type} · ${ownerNameOf(e.ownerId)}", fontSize = 15.sp, color = C.ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${e.calcTitle?.takeIf { it.isNotBlank() } ?: entryKindLabel(e)} · ${ownerNameOf(e.ownerId)}", fontSize = 15.sp, color = C.ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Money(e.amount, size = 13, compact = true)
                             }
                         }
@@ -509,9 +510,23 @@ private fun isoOf(epoch: Long): String {
     return "${d.year}-${(d.month0 + 1).toString().padStart(2, '0')}-${d.day.toString().padStart(2, '0')}"
 }
 
-private fun matchesEntry(e: com.callmony.model.LedgerEntry, q: String): Boolean =
-    (e.category ?: "").contains(q, true) || (e.note ?: "").contains(q, true) ||
-        e.kind?.contains(q, true) == true || e.type.contains(q, true)
+/** Title, items, note, category, person, kind (in the app's language) or amount. */
+internal fun matchesEntry(e: com.callmony.model.LedgerEntry, query: String): Boolean {
+    val q = query.trim()
+    if (q.isEmpty()) return true
+    fun has(s: String?) = s?.contains(q, true) == true
+    if (has(e.calcTitle) || has(e.category) || has(e.note) || has(e.kind) || has(e.type)) return true
+    if (has(entryKindLabel(e)) || has(ownerNameOf(e.ownerId))) return true
+    if (e.items.orEmpty().any { has(it.name) }) return true
+    val n = com.callmony.lib.plainNumber(q)
+    if (n.any { it.isDigit() } && n.all { it.isDigit() || it == '.' }) {
+        val amount = com.callmony.lib.numPlain(e.amount)
+        return amount == n || amount.startsWith(n)
+    }
+    return false
+}
+
+private fun entryKindLabel(e: com.callmony.model.LedgerEntry): String = t("lg.${e.kind ?: e.type}")
 
 /** v1.6.25 — "YYYY-MM-DD" of N days ago (string-compare-safe against
  *  entry.date for the search date windows). */
@@ -556,13 +571,13 @@ fun SpeedDialOverlay() {
     }
 
     actionFor?.let { (key, c) ->
-        BottomSheet(title = "${t("spd.keyOf")} $key · ${displayName(c)}", onClose = { actionFor = null }) {
+        BottomSheet(title = t("spd.keyOf", mapOf("key" to key, "name" to displayName(c))), onClose = { actionFor = null }) {
             Column {
                 listOf(
                     // v1.6.27 — the FAVOURITE number dials first (like every surface)
                     Triple("phone", t("spd.callNow")) { val ph = com.callmony.lib.primaryPhone(c); if (ph != null) Calls.placeCallWithToast(ph) },
                     Triple("swap-horizontal", t("spd.replace")) { assignKey = key },
-                    Triple("close", t("spd.removeFromKey")) { AppStore.setSpeedDial(key, null); Toasts.toast(t("spd.speedDialCleared")); actionFor = null },
+                    Triple("close", t("spd.removeFromKey", mapOf("key" to key))) { AppStore.setSpeedDial(key, null); Toasts.toast(t("spd.speedDialCleared")); actionFor = null },
                 ).forEach { (icon, label, run) ->
                     PressableRow(onClick = { actionFor = null; run() }) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -573,43 +588,34 @@ fun SpeedDialOverlay() {
                 }
             }
         }
-        return
     }
 
     com.callmony.ui.components.Sheet(title = t("kp.speedDial"), subtitle = t("spd.oneLongPress"), onBack = pop) {
         Column {
-            (2..9).chunked(4).forEach { rowKeys ->
-                Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    rowKeys.forEach { d ->
-                        val recordID = AppStore.state.contactX.find { it.speedDial == d.toString() }?.recordID
-                            ?: AppStore.state.settings.speedDial[d.toString()]
-                        val target = recordID?.let { contacts.find { c -> c.recordID == it } }
-                        Column(
-                            Modifier
-                                .weight(1f)
-                                .aspectRatio(1f)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(C.card)
-                                .border(1.dp, if (target != null) C.brandSoft else C.line, RoundedCornerShape(16.dp))
-                                .clickable {
-                                    if (target != null) actionFor = d.toString() to target
-                                    else assignKey = d.toString()
-                                },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Text(d.toString(), fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = C.faint)
-                            if (target != null) {
-                                Avatar(target, size = 36)
-                                Text(
-                                    displayName(target),
-                                    fontSize = F.tiny.sp, color = C.ink, fontWeight = FontWeight.Bold,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                                )
-                            } else {
-                                MdiIcon("plus", 20, C.faint)
-                            }
+            (2..9).map { it.toString() }.forEach { d ->
+                val recordID = AppStore.state.contactX.find { it.speedDial == d }?.recordID
+                    ?: AppStore.state.settings.speedDial[d]
+                val target = recordID?.let { contacts.find { c -> c.recordID == it } }
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        .clickable { if (target != null) actionFor = d to target else assignKey = d }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Text(d, fontSize = F.title.sp, fontWeight = FontWeight.Medium, color = C.ink, modifier = Modifier.width(22.dp))
+                    if (target != null) Avatar(target, size = 42)
+                    else Box(Modifier.size(42.dp).clip(CircleShape).background(C.chip), contentAlignment = Alignment.Center) {
+                        MdiIcon("plus", 20, C.brand)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            target?.let { displayName(it) } ?: t("spd.assignToKey", mapOf("key" to d)),
+                            fontSize = F.body.sp, fontWeight = if (target != null) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (target != null) C.ink else C.sub, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        target?.let { com.callmony.lib.primaryPhone(it) }?.let {
+                            Text(com.callmony.lib.prettyPhone(it, AppStore.state.settings.countryCode), fontSize = F.tiny.sp, color = C.sub)
                         }
                     }
                 }
@@ -617,8 +623,6 @@ fun SpeedDialOverlay() {
         }
     }
 }
-
-
 
 /* ---------------- Merge duplicates overlay ---------------- */
 
@@ -651,19 +655,16 @@ fun MergeOverlay() {
                             Btn(
                                 small = true, label = t("spd.mergeBtn"), variant = "primary",
                                 onPress = {
-                                    AppStore.scope.launch {
-                                        // v1.6.13: WRITE_CONTACTS gate for merges.
-                                        val ok = com.callmony.lib.requestContactsWrite() &&
-                                            Platform.contacts.addPhoneToContact(a.recordID, "other", b.phones.firstOrNull()?.number ?: "")
-                                        if (ok) Platform.contacts.deleteContact(b.recordID)
-                                        // v1.6.21 — binder work above ran on the Default
-                                        // worker; state writes + toasts publish on Main
-                                        // (single-writer snapshot rule).
-                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                    Confirm.ask(
+                                        t("spd.mergeTitle"),
+                                        t("spd.mergeMsg", mapOf("a" to displayName(b), "b" to displayName(a))),
+                                        t("spd.mergeBtn"),
+                                    ) { yes ->
+                                        if (yes) mergeContacts(b, a, countryCode) { ok ->
                                             if (ok) {
-                                                pairs = pairs.filter { it.first != a && it.second != a && it.first != b && it.second != b }
+                                                pairs = findDuplicatePairs(AppStore.state.deviceContacts, countryCode)
                                                 Toasts.toast(t("spd.contactsMerged"))
-                                            } else Toasts.toast(t("act.couldntCopy"), "error")
+                                            } else Toasts.toast(t("cd.saveFailed"), "error")
                                         }
                                     }
                                 },
@@ -671,13 +672,38 @@ fun MergeOverlay() {
                             )
                             Btn(
                                 small = true, label = t("spd.dismissPair"), variant = "secondary",
-                                onPress = { pairs = pairs.filter { it.first != a && it.second != b } },
+                                onPress = { pairs = pairs.filter { it.first.recordID != a.recordID || it.second.recordID != b.recordID } },
                                 modifier = Modifier.weight(1f),
                             )
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+/** Folds [from] into [into] in the phone book, then moves its app data. The
+ *  duplicate is only deleted once its numbers and emails are safely saved. */
+private fun mergeContacts(from: DeviceContact, into: DeviceContact, countryCode: String, onDone: (Boolean) -> Unit) {
+    val phones = into.phones + from.phones.filter { p -> into.phones.none { com.callmony.lib.samePhone(it.number, p.number, countryCode) } }
+    val emails = into.emails + from.emails.filter { e -> into.emails.none { it.address.equals(e.address, true) } }
+    val company = into.company ?: from.company
+    AppStore.scope.launch {
+        val saved = com.callmony.lib.requestContactsWrite() && runCatching {
+            Platform.contacts.updateContact(
+                into.recordID, into.givenName, into.middleName, into.familyName, company,
+                phones.map { it.number to it.label }, emails.map { it.address to it.label },
+            )
+        }.getOrDefault(false)
+        val removed = saved && runCatching { Platform.contacts.deleteContact(from.recordID) }.getOrDefault(false)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+            if (saved) AppStore.patchDeviceContact(into.recordID) { it.copy(phones = phones, emails = emails, company = company) }
+            if (removed) {
+                AppStore.mergeContactData(from.recordID, into.recordID)
+                AppStore.removeDeviceContact(from.recordID)
+            }
+            onDone(removed)
         }
     }
 }
@@ -810,18 +836,18 @@ fun AlarmDialog() {
         Platform.notify.vibrate(longArrayOf(0, 400, 200, 400))
     }
 
-    /* v1.6.17 — RN dismiss() parity: closing the dialog resolves the
-     * reminder — repeating ones advance to their next occurrence (and the
-     * next alarm gets armed), one-shots are marked done. The old plain
-     * shiftAlarm left them overdue in the list forever. */
-    fun close() {
-        if (r.repeat != "none") AppStore.fireReminder(r.id) else AppStore.completeReminder(r.id)
-        UiStore.shiftAlarm()
+    /* Done and Close both resolve the alarm: a one-shot is marked done, a
+     * repeating one moves to its next date. Snooze and Edit must NOT, or the
+     * snoozed alarm is cancelled the moment it is set. */
+    fun next() { UiStore.shiftAlarm() }
+    fun finish() {
+        AppStore.acknowledgeReminder(r.id)
+        next()
     }
 
     // v1.6.15: the native back button dismisses the alarm dialog instead of
     // exiting the app (inner handler wins over the shell's root handler)
-    com.callmony.ui.kit.AppBackHandler(enabled = true) { close() }
+    com.callmony.ui.kit.AppBackHandler(enabled = true) { finish() }
 
     Box(
         Modifier
@@ -860,27 +886,27 @@ fun AlarmDialog() {
                 modifier = Modifier.padding(top = 4.dp),
             )
             Spacer(Modifier.height(16.dp))
-            Btn(label = t("act.done"), onPress = { AppStore.completeReminder(r.id); close() }, modifier = Modifier.fillMaxWidth())
+            Btn(label = t("act.done"), onPress = { finish() }, modifier = Modifier.fillMaxWidth())
             Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Btn(small = true, label = t("rm.snooze10"), variant = "secondary", onPress = {
-                    AppStore.snoozeReminder(r.id, now() + 600000); close()
+                    AppStore.snoozeReminder(r.id, now() + 600_000L); next()
                 }, modifier = Modifier.weight(1f))
                 Btn(small = true, label = t("rm.snooze1h"), variant = "secondary", onPress = {
-                    AppStore.snoozeReminder(r.id, now() + 3600000); close()
+                    AppStore.snoozeReminder(r.id, now() + 3_600_000L); next()
                 }, modifier = Modifier.weight(1f))
             }
             Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Btn(small = true, label = t("rm.snooze3h"), variant = "secondary", onPress = {
-                    AppStore.snoozeReminder(r.id, now() + 3 * 3600000); close()
+                    AppStore.snoozeReminder(r.id, now() + 3 * 3_600_000L); next()
                 }, modifier = Modifier.weight(1f))
                 Btn(small = true, label = t("rm.snoozeTomorrow"), variant = "secondary", onPress = {
                     val d = com.callmony.lib.dateOf(now() + 86400000)
-                    AppStore.snoozeReminder(r.id, com.callmony.lib.KmpDate(d.year, d.month0, d.day, 9, 0, 0).time()); close()
+                    AppStore.snoozeReminder(r.id, com.callmony.lib.KmpDate(d.year, d.month0, d.day, 9, 0, 0).time()); next()
                 }, modifier = Modifier.weight(1f))
             }
             Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Btn(small = true, label = t("act.edit"), variant = "ghost", onPress = { close(); UiStore.open(Overlay.ReminderEdit(r.id, r.ownerId)) }, modifier = Modifier.weight(1f))
-                Btn(small = true, label = t("act.close"), variant = "ghost", onPress = { close() }, modifier = Modifier.weight(1f))
+                Btn(small = true, label = t("act.edit"), variant = "ghost", onPress = { next(); UiStore.open(Overlay.ReminderEdit(r.id, r.ownerId)) }, modifier = Modifier.weight(1f))
+                Btn(small = true, label = t("act.close"), variant = "ghost", onPress = { finish() }, modifier = Modifier.weight(1f))
             }
         }
     }

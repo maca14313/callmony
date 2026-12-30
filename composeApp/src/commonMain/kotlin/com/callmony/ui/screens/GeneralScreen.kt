@@ -41,6 +41,12 @@ import com.callmony.theme.F
 import com.callmony.ui.kit.Avatar
 import com.callmony.ui.kit.C
 import com.callmony.ui.kit.Card
+import com.callmony.lib.ownerBalances
+import com.callmony.model.contactOwnerId
+import com.callmony.ui.kit.BigMoney
+import com.callmony.ui.kit.Btn
+import com.callmony.ui.kit.FitText
+import com.callmony.ui.kit.GroupTitle
 import com.callmony.ui.kit.MdiIcon
 import com.callmony.ui.kit.Money
 import com.callmony.ui.kit.SectionHeader
@@ -63,164 +69,61 @@ fun GeneralScreen() {
     val contacts = AppStore.state.deviceContacts
     var seg by remember { mutableStateOf("ledger") }
 
-    /* GLOBAL hero totals — every non-deleted entry regardless of owner */
-    val global = remember(entries, lists) {
-        var income = 0.0
-        var expense = 0.0
-        entries.forEach { e ->
-            if (e.deletedAt != null) return@forEach
-            val rem = entrySignedRemaining(e)
-            if (e.type == "credit") income += rem else expense += -rem
-        }
-        var listsPending = 0.0
-        lists.forEach { l ->
-            if (l.deletedAt != null || !l.postToLedger || l.isTemplate) return@forEach
-            listsPending += listTotals(l).pending
-        }
-        Triple(r2(income), r2(expense), r2(listsPending))
-    }
-    val net = r2(global.first - global.second + global.third)
-
     val people = remember(entries, lists, contacts) {
-        val map = mutableMapOf<String, Double>()
-        entries.forEach { e ->
-            if (e.deletedAt != null || !e.ownerId.startsWith("c:")) return@forEach
-            val id = e.ownerId.substring(2)
-            map[id] = r2((map[id] ?: 0.0) + entrySignedRemaining(e))
-        }
-        lists.forEach { l ->
-            if (l.deletedAt != null || !l.ownerId.startsWith("c:") || !l.postToLedger) return@forEach
-            val id = l.ownerId.substring(2)
-            map[id] = r2((map[id] ?: 0.0) + listTotals(l).pending)
-        }
-        contacts.map { it to (map[it.recordID] ?: 0.0) }
+        val byOwner = ownerBalances(entries, lists)
+        contacts.map { it to (byOwner[contactOwnerId(it.recordID)] ?: 0.0) }
             .filter { kotlin.math.abs(it.second) > 0.005 }
             .sortedByDescending { kotlin.math.abs(it.second) }
     }
-    // v1.6.34 — perf: the two headline sums are remembered on `people`
-    // (they rescanned the pair list on every recomposition of this screen)
     val owedToYou = remember(people) { people.filter { it.second > 0 }.sumOf { it.second } }
     val youOwe = remember(people) { people.filter { it.second < 0 }.sumOf { -it.second } }
+    /* everything: people, your own income and expenses, and counted lists */
+    val net = remember(entries, lists) { r2(ownerBalances(entries, lists).values.sum()) }
+    var allPeople by remember { mutableStateOf(false) }
 
     Column(
         Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp)
-            .padding(bottom = 28.dp),
+            .padding(horizontal = 16.dp)
+            // the round + floats over the end of the list
+            .padding(top = 8.dp, bottom = 96.dp),
     ) {
-        // hero
-        Card(Modifier.padding(bottom = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(
-                    Modifier
-                        .size(50.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(C.brand),
-                    contentAlignment = Alignment.Center,
-                ) { MdiIcon("wallet-outline", 26, C.onBrand) }
-                Column(Modifier.weight(1f)) {
-                    Text("${t("hdr.general")}.", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = C.ink)
-                    Text(t("gv.intro"), fontSize = F.small.sp, color = C.sub)
-                    Text(t("gv.acrossEveryone"), fontSize = F.tiny.sp, color = C.faint, modifier = Modifier.padding(top = 2.dp))
-                }
-            }
-            Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .border(1.dp, C.line, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 10.dp, vertical = 9.dp),
-                ) {
-                    Text(t("lg.income"), fontSize = F.tiny.sp, color = C.sub, fontWeight = FontWeight.SemiBold)
-                    Money(global.first, size = 16, weight = FontWeight.ExtraBold, compact = true)
-                }
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .border(1.dp, C.line, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 10.dp, vertical = 9.dp),
-                ) {
-                    Text(t("lg.expense"), fontSize = F.tiny.sp, color = C.sub, fontWeight = FontWeight.SemiBold)
-                    Money(-global.second, size = 16, weight = FontWeight.ExtraBold, compact = true)
-                }
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(C.brandSoft)
-                        .border(1.dp, C.brand, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 10.dp, vertical = 9.dp),
-                ) {
-                    Text(t("lg.net"), fontSize = F.tiny.sp, color = C.sub, fontWeight = FontWeight.SemiBold)
-                    Money(net, colorize = true, size = 16, weight = FontWeight.ExtraBold, compact = true)
-                }
-            }
-            if (global.third > 0.005) {
-                Text(
-                    "${t("lg.openLists")}: ${compactMoney(global.third)}",
-                    fontSize = F.tiny.sp,
-                    color = C.amber,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            }
+        Text(t("lg.net"), fontSize = F.small.sp, color = C.sub)
+        BigMoney(net, size = 38, colorize = true)
+        Row(Modifier.padding(top = 14.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OwedTile(t("gv.owedToYou"), owedToYou, "trending-up", C.green, Modifier.weight(1f))
+            OwedTile(t("gv.youOwe"), youOwe, "trending-down", C.red, Modifier.weight(1f))
         }
 
-        // people
-        SectionHeader(t("gv.people"), subtitle = t("gv.peopleHint"))
-        Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (owedToYou > 0.005) {
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color_green12())
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                ) {
-                    Text("${t("gv.owedToYou")} ${compactMoney(owedToYou)}", fontSize = F.tiny.sp, color = C.green, fontWeight = FontWeight.ExtraBold)
-                }
-            }
-            if (youOwe > 0.005) {
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color_red10())
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                ) {
-                    Text("${t("gv.youOwe")} ${compactMoney(youOwe)}", fontSize = F.tiny.sp, color = C.red, fontWeight = FontWeight.ExtraBold)
-                }
-            }
-        }
+        GroupTitle(t("gv.people"))
         if (people.isEmpty()) {
-            Text(t("gv.noPeopleHint"), fontSize = F.small.sp, color = C.faint, modifier = Modifier.padding(bottom = 14.dp))
+            Text(t("gv.noPeopleHint"), fontSize = F.small.sp, color = C.sub, lineHeight = 20.sp, modifier = Modifier.padding(bottom = 14.dp))
         } else {
-            Card(Modifier.padding(bottom = 14.dp)) {
-                people.take(30).forEach { (c, balance) ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { UiStore.open(Overlay.Contact(c.recordID)) }
-                            .padding(horizontal = 8.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Avatar(c, size = 34)
-                        Text(
-                            displayName(c),
-                            fontSize = F.small.sp,
-                            color = C.ink,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Money(balance, signed = true, colorize = true, size = 14, compact = true)
-                    }
+            val shown = if (allPeople) people else people.take(5)
+            shown.forEach { (c, balance) ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { UiStore.open(Overlay.Contact(c.recordID)) }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Avatar(c, size = 40)
+                    Text(displayName(c), fontSize = F.body.sp, color = C.ink, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Money(balance, signed = true, colorize = true, size = 15, compact = true)
                 }
             }
+            if (people.size > 5) Btn(
+                small = true, variant = "ghost",
+                label = if (allPeople) t("act.showLess") else "${t("act.showAll")} (${people.size})",
+                icon = if (allPeople) "chevron-up" else "chevron-down",
+                onPress = { allPeople = !allPeople },
+            )
         }
+        Spacer(Modifier.height(10.dp))
 
         // segmented sections
         Segmented(
@@ -244,5 +147,15 @@ fun GeneralScreen() {
     }
 }
 
-private fun Color_green12() = androidx.compose.ui.graphics.Color(0x1f1d9a6b)
-private fun Color_red10() = androidx.compose.ui.graphics.Color(0x1ad64545)
+@Composable
+private fun OwedTile(label: String, value: Double, icon: String, tone: androidx.compose.ui.graphics.Color, modifier: Modifier) {
+    val C = C()
+    Column(modifier.clip(RoundedCornerShape(16.dp)).background(C.cardAlt).padding(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            MdiIcon(icon, 18, tone)
+            Text(label, fontSize = F.tiny.sp, color = C.sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (AppStore.state.settings.hideBalances) Text("•••", fontSize = F.title.sp, color = C.faint)
+        else FitText(com.callmony.lib.money(value), F.title, C.ink, modifier = Modifier.padding(top = 4.dp))
+    }
+}

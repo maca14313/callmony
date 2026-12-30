@@ -1,24 +1,15 @@
 package com.callmony.ui.overlays
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,157 +17,81 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.callmony.i18n.currentLang
 import com.callmony.i18n.t
 import com.callmony.lib.AppStore
+import com.callmony.lib.Backup
 import com.callmony.model.COUNTRY_CODES
 import com.callmony.model.CURRENCIES
+import com.callmony.platform.Platform
 import com.callmony.theme.F
+import com.callmony.ui.components.LanguageSheet
+import com.callmony.ui.components.PickOption
+import com.callmony.ui.components.PickSheet
 import com.callmony.ui.kit.Btn
 import com.callmony.ui.kit.C
-import com.callmony.ui.kit.Chip
-import com.callmony.ui.kit.Field
-import com.callmony.ui.kit.MdiIcon
-import com.callmony.ui.kit.focusRing
-import com.callmony.ui.kit.pressVeil
+import com.callmony.ui.kit.SettingRow
 import com.callmony.ui.kit.Toaster
-import com.callmony.ui.components.ScrollRow
+import com.callmony.ui.kit.Toasts
 
-/* OnboardingSheet — first-run: currency + country code + Get started.
-   Port of src/overlays/OnboardingSheet.tsx. */
-
+/** First run: language, currency, country, or bring everything back from a
+ *  backup file. Sits outside the shell, so it pads the system bars itself. */
 @Composable
 fun OnboardingSheet() {
     val C = C()
-    var currency by remember { mutableStateOf(AppStore.state.settings.currency) }
-    var otherCurrency by remember { mutableStateOf("") }
-    var countrySearch by remember { mutableStateOf("") }
-    var country by remember { mutableStateOf(AppStore.state.settings.countryCode) }
+    val settings = AppStore.state.settings
+    var picker by remember { mutableStateOf<String?>(null) }
 
-    val effectiveCurrency = if (currency == "OTHER") {
-        otherCurrency.trim().uppercase().take(3).ifEmpty { "ETB" }
-    } else currency
+    Column(Modifier.fillMaxSize().background(C.canvas).statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Spacer(Modifier.height(56.dp))
+            com.callmony.ui.LogoTile(64, corner = 18)
+            Text(t("ob.welcome"), fontSize = F.hero.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, color = C.ink, modifier = Modifier.padding(top = 24.dp))
+            Text(t("ob.hint"), fontSize = F.body.sp, lineHeight = 23.sp, color = C.sub, modifier = Modifier.padding(top = 8.dp, bottom = 24.dp))
 
-    /* v1.6.16 — the Get started button is PINNED at the bottom of the
-       screen (always visible without scrolling); the country list scrolls
-       UNDER it. Previously the button lived at the very end of the scroll,
-       so users had to scroll the whole country list to reach it. */
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(C.canvas)
-            // v1.6.14: the onboarding lives OUTSIDE the shell's padded column
-            // — without these insets the "Welcome" title sat under the status
-            // bar and Get started under the gesture/nav bar.
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 20.dp),
-    ) {
-        Column(
-            Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 12.dp),
-        ) {
-        Spacer(Modifier.height(24.dp))
-        // v1.6.14: the new logo here too (matches the splash)
-        com.callmony.ui.LogoTile(74, corner = 24)
-        Text("Welcome to callmony", fontSize = F.title.sp, fontWeight = FontWeight.ExtraBold, color = C.ink, modifier = Modifier.padding(top = 14.dp))
-        Text(t("ob.hint"), fontSize = F.small.sp, color = C.sub)
-
-        // currency pills
-        Text(t("st.currency"), fontSize = F.body.sp, fontWeight = FontWeight.Bold, color = C.ink, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))
-        Row(Modifier.fillMaxWidth()) {
-            ScrollRow {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    (CURRENCIES.map { it.code } + "OTHER").forEach { code ->
-                        Chip(label = code, compact = true, active = currency == code, onPress = { currency = code })
+            SettingRow("translate", t("st.language"), currentLang().native) { picker = "lang" }
+            SettingRow("cash-multiple", t("st.currency"), settings.currency) { picker = "currency" }
+            SettingRow("phone-outline", t("st.countryCode"), COUNTRY_CODES.find { it.code == settings.countryCode }?.let { com.callmony.lib.ltr("+${it.dial}") }) { picker = "country" }
+        }
+        Btn(
+            label = t("ob.getStarted"),
+            onPress = { AppStore.updateSettings { it.copy(onboarded = true) } },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Btn(
+            label = t("ob.haveBackup"),
+            variant = "ghost",
+            onPress = {
+                Platform.share.pickFile("*/*") { text ->
+                    if (text == null) return@pickFile
+                    val data = Backup.parse(text)
+                    if (data == null) Toasts.toast(t("bkp.notValidBackup"), "error")
+                    else {
+                        RestoreFlow.apply(data, "merge")
+                        AppStore.updateSettings { it.copy(onboarded = true) }
                     }
                 }
-            }
-        }
-        if (currency == "OTHER") {
-            Field(value = otherCurrency, onChangeText = { otherCurrency = it }, placeholder = "ETB", modifier = Modifier.padding(top = 8.dp))
-        }
+            },
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        )
+    }
 
-        // country picker
-        Text(t("st.countryCode"), fontSize = F.body.sp, fontWeight = FontWeight.Bold, color = C.ink, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))
-        Row(
-            Modifier
-                .fillMaxWidth()
-                // v1.6.29 — INPUT PRESS FEEDBACK (country search box)
-                .pressVeil()
-                // v1.6.31 — ring colour while the country search is active
-                .focusRing()
-                .clip(RoundedCornerShape(14.dp))
-                .background(C.inputBg)
-                .border(1.dp, C.line, RoundedCornerShape(14.dp))
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            MdiIcon("magnify", 18, C.faint)
-            BasicTextField(
-                value = countrySearch,
-                onValueChange = { countrySearch = it },
-                singleLine = true,
-                textStyle = TextStyle(fontSize = 15.sp, color = C.ink),
-                cursorBrush = SolidColor(C.brand),
-                modifier = Modifier.weight(1f),
-                decorationBox = { inner -> if (countrySearch.isEmpty()) Text(t("act.search"), fontSize = 15.sp, color = C.faint) else inner() },
-            )
+    when (picker) {
+        "lang" -> LanguageSheet { picker = null }
+        "currency" -> PickSheet(t("st.currency"), CURRENCIES.map { PickOption(it.code, it.label, it.code) }, settings.currency, { picker = null }, ::customCurrency) { v ->
+            AppStore.updateSettings { it.copy(currency = v) }
         }
-        val filtered = COUNTRY_CODES.filter {
-            countrySearch.isBlank() || it.name.contains(countrySearch, true) || it.code.contains(countrySearch, true) || it.dial.contains(countrySearch)
-        }
-        filtered.forEach { cc ->
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (country == cc.code) C.brandSoft else C.card)
-                    .border(1.dp, if (country == cc.code) C.brand else C.line, RoundedCornerShape(14.dp))
-                    .clickable { country = cc.code }
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(cc.name, fontSize = F.body.sp, color = C.ink, modifier = Modifier.weight(1f))
-                Text("+${cc.dial}", fontSize = F.small.sp, color = C.sub)
-                if (country == cc.code) MdiIcon("check-circle", 20, C.brand)
-            }
-        }
-
-        Spacer(Modifier.height(24.dp))
-        }
-        // Get started — pinned footer, always visible (content scrolls under)
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .background(C.canvas)
-                .padding(top = 6.dp, bottom = 10.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Btn(
-                label = t("ob.getStarted"),
-                onPress = {
-                    AppStore.updateSettings {
-                        it.copy(onboarded = true, currency = effectiveCurrency, countryCode = country)
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-            )
+        "country" -> PickSheet(t("st.countryCode"), COUNTRY_CODES.map { PickOption(it.code, it.name, com.callmony.lib.ltr("+${it.dial}")) }, settings.countryCode, { picker = null }) { v ->
+            AppStore.updateSettings { it.copy(countryCode = v) }
         }
     }
-    // Toaster for this full-screen modal
+    Toaster()
 }
+
+/** A currency that is not on the list: its three-letter code is enough. */
+internal fun customCurrency(typed: String): PickOption? =
+    typed.uppercase().takeIf { it.length == 3 && it.all { c -> c in 'A'..'Z' } }?.let { PickOption(it, it) }

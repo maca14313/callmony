@@ -2,6 +2,7 @@ package com.callmony.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,11 +35,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import com.callmony.i18n.t
 import com.callmony.lib.AppStore
 import com.callmony.lib.Calls
+import com.callmony.lib.Messengers
 import com.callmony.lib.KeypadIndex
 import com.callmony.lib.Overlay
 import com.callmony.lib.UiStore
@@ -88,14 +93,12 @@ private val KEYS = listOf(
     Key("*"), Key("0", "+"), Key("#"),
 )
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun KeypadSheet() {
     val C = C()
     val close = { UiStore.keypadOpen = false }
     var number by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
-    var clearJob by remember { mutableStateOf<Job?>(null) }
-    var longFired by remember { mutableStateOf(false) }
     // v1.6.27 — pressed-state for the 12 keys: they use pointerInput +
     // detectTapGestures (long-press needs it), which BYPASSES the app-root
     // press veil (LocalIndication only reaches clickable/combinedClickable)
@@ -168,7 +171,8 @@ fun KeypadSheet() {
 
     fun longPressKey(d: String) {
         if (d == "0") {
-            if (number.length < 24) number += "+"
+            // the press itself already typed the 0: turn it into the +
+            number = number.removeSuffix("0") + "+"
             vibrate(longArrayOf(14))
             return
         }
@@ -181,36 +185,18 @@ fun KeypadSheet() {
             val phone = primaryPhone(target)
             if (target != null && phone != null) {
                 Toasts.toast("${t("act.call")} · ${displayName(target)}", "info")
-                Calls.placeCall(phone)
                 close()
+                Calls.placeCallWithToast(phone)
                 return
             }
+            number = number.removeSuffix(d)
             UiStore.open(Overlay.SpeedDial)
         }
     }
 
     fun backspace() {
-        if (longFired) {
-            longFired = false
-            return
-        }
         if (number.isNotEmpty()) number = number.dropLast(1)
         vibrate(longArrayOf(8))
-    }
-
-    fun startBackspaceHold() {
-        clearJob?.cancel()
-        clearJob = scope.launch {
-            delay(550)
-            longFired = true
-            number = ""
-            vibrate(longArrayOf(24))
-        }
-    }
-
-    fun stopHold() {
-        clearJob?.cancel()
-        clearJob = null
     }
 
     fun pasteFromClipboard() {
@@ -261,7 +247,11 @@ fun KeypadSheet() {
 
     fun call() {
         if (number.isEmpty()) {
-            Toasts.toast(t("kp.enterNumber"), "info")
+            // like every phone: call on an empty display brings back the last
+            // number dialled, a second press calls it
+            val last = AppStore.state.recents.firstOrNull { it.direction == "outgoing" }?.phone
+                ?: AppStore.state.systemCalls.firstOrNull { it.type == 2 }?.number
+            if (last.isNullOrBlank()) Toasts.toast(t("kp.enterNumber"), "info") else number = last
             return
         }
         vibrate(longArrayOf(16))
@@ -283,8 +273,6 @@ fun KeypadSheet() {
     Column(
         Modifier
             .fillMaxWidth()
-            // v1.6.25 — flat spec: modest 6dp lift (was 10dp)
-            .shadow(6.dp, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
             .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
             .background(C.card),
             // v1.6.26: no navigationBarsPadding — the keypad sheet anchors on
@@ -307,11 +295,10 @@ fun KeypadSheet() {
                 contentAlignment = Alignment.Center,
             ) { MdiIcon("view-grid-outline", 20, C.sub) }
             Text(
-                t("nav.keypad").uppercase(),
+                t("nav.keypad"),
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 1.sp,
-                color = Color(0xFF7a8c88),
+                color = C.sub,
                 modifier = Modifier.weight(1f),
                 textAlign = TextAlign.Center,
             )
@@ -437,7 +424,16 @@ fun KeypadSheet() {
             if (number.isEmpty()) {
                 IconBtn("content-paste", { pasteFromClipboard() }, size = 38, color = C.sub)
             } else {
-                IconBtn("backspace-outline", { backspace() }, size = 38, color = C.sub)
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .combinedClickable(
+                            onLongClick = { number = ""; vibrate(longArrayOf(24)) },
+                            onClick = { backspace() },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) { MdiIcon("backspace-outline", 22, C.sub) }
             }
         }
         if (number.isNotEmpty() && exactMatch == null) Spacer(Modifier.height(2.dp))
@@ -450,6 +446,7 @@ fun KeypadSheet() {
         // panel's chrome around it (grabber, header, number display,
         // action row) all slimmed down, so the whole container stays
         // compact while the keys themselves are visibly larger.
+        com.callmony.ui.kit.LtrOnly {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 14.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp),
@@ -467,7 +464,11 @@ fun KeypadSheet() {
                                 .clip(RoundedCornerShape(20.dp))
                                 // v1.6.27 — pressed-state feedback (the keys
                                 // bypass LocalIndication, see pressedKey above)
-                                .background(if (pressedKey == k.d) C.brandSoft else C.card)
+                                .background(if (pressedKey == k.d) C.brandSoft else C.cardAlt)
+                                .semantics {
+                                    role = Role.Button
+                                    onClick { pressKey(k.d); true }
+                                }
                                 .pointerInput(k.d) {
                                     detectTapGestures(
                                         onPress = {
@@ -497,6 +498,7 @@ fun KeypadSheet() {
                 }
             }
         }
+        }
         // action row: video · call · add-contact — v1.6.39: slimmer (compact)
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp),
@@ -505,26 +507,26 @@ fun KeypadSheet() {
         ) {
             Box(
                 Modifier
-                    .size(40.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
-                    .background(C.card)
-                    .clickable { Toasts.toast(t("kp.videoDemo"), "info") },
+                    .background(C.cardAlt)
+                    .clickable(enabled = number.isNotEmpty()) { close(); Messengers.smsLink(number) },
                 contentAlignment = Alignment.Center,
-            ) { MdiIcon("video-outline", 19, C.sub) }
+            ) { MdiIcon("message-text-outline", 20, if (number.isNotEmpty()) C.sub else C.faint) }
             // call button — the one control that GREW with the keys
             Box(
                 Modifier
-                    .size(60.dp)
+                    .size(100.dp, 56.dp)
                     .clip(CircleShape)
-                    .background(if (number.isNotEmpty()) C.brand else C.faint)
-                    .clickable(enabled = number.isNotEmpty()) { call() },
+                    .background(C.brand)
+                    .clickable { call() },
                 contentAlignment = Alignment.Center,
-            ) { MdiIcon("phone", 26, Color.White) }
+            ) { MdiIcon("phone", 26, C.onBrand) }
             Box(
                 Modifier
-                    .size(40.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
-                    .background(C.card)
+                    .background(C.cardAlt)
                     .clickable(enabled = number.isNotEmpty()) { addContact() },
                 contentAlignment = Alignment.Center,
             ) { MdiIcon("account-plus-outline", 20, if (number.isNotEmpty()) C.sub else C.faint) }

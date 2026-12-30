@@ -22,6 +22,7 @@ import com.callmony.model.PinHash
 import com.callmony.model.Reminder
 import com.callmony.model.Settings
 import com.callmony.model.SocialLink
+import com.callmony.model.contactOwnerId
 import com.callmony.platform.DeviceCall
 import com.callmony.platform.Platform
 import com.callmony.platform.PermState
@@ -488,13 +489,15 @@ object AppStore {
                 type = e.type.ifBlank { existing.type },
                 kind = e.kind ?: existing.kind,
                 amount = if (e.amount != 0.0) e.amount else existing.amount,
-                items = if (e.items.isNotEmpty()) e.items else existing.items,
-                payments = if (e.payments.isNotEmpty()) e.payments else existing.payments,
+                // the editor always sends the full record, so an emptied
+                // list is a deliberate clear, never "keep the old value"
+                items = e.items,
+                payments = e.payments,
                 date = e.date.ifBlank { existing.date },
                 dueDate = e.dueDate,
                 category = e.category,
                 method = e.method ?: existing.method,
-                note = e.note ?: existing.note,
+                note = e.note,
                 // v1.6.35 — the annotated calculation round-trips: the
                 // editor is the only writer, so the new value always wins
                 // (clearing the calc text clears the stored note; the old
@@ -515,7 +518,7 @@ object AppStore {
                 calcFontSize = e.calcFontSize,
                 listId = e.listId ?: existing.listId,
                 groupId = e.groupId,
-                refs = if (e.refs.isNotEmpty()) e.refs else existing.refs,
+                refs = e.refs,
                 updatedAt = now(),
             )
         } else e.copy(
@@ -534,7 +537,7 @@ object AppStore {
         val next = state.entries.map { if (it.id == id) it.copy(deletedAt = now(), updatedAt = now()) else it }
         state.entries = next
         Db.saveEntries(next)
-        if (victim != null) pushUndo("Entry moved to Trash") {
+        if (victim != null) pushUndo(t("undo.entry")) {
             val restore = state.entries.map { if (it.id == id) victim.copy(deletedAt = null) else it }
             state.entries = restore
             Db.saveEntries(restore)
@@ -638,7 +641,7 @@ object AppStore {
         state.entries = nextEntries
         Db.saveGroups(nextGroups)
         Db.saveEntries(nextEntries)
-        if (victim != null) pushUndo("Group deleted") {
+        if (victim != null) pushUndo(t("undo.group")) {
             val rg = state.groups.map { if (it.id == id) victim.copy(deletedAt = null) else it }
             val re = state.entries.map { e -> if (victimEntries.any { it.id == e.id }) e.copy(groupId = id) else e }
             state.groups = rg
@@ -693,7 +696,7 @@ object AppStore {
         val next = state.lists.map { if (it.id == id) it.copy(deletedAt = now(), updatedAt = now()) else it }
         state.lists = next
         Db.saveLists(next)
-        if (victim != null) pushUndo("List moved to Trash") {
+        if (victim != null) pushUndo(t("undo.list")) {
             val restore = state.lists.map { if (it.id == id) victim.copy(deletedAt = null) else it }
             state.lists = restore
             Db.saveLists(restore)
@@ -770,8 +773,12 @@ object AppStore {
         val list = state.lists.find { it.id == listId } ?: return
         val item = list.items.find { it.id == itemId } ?: return
         if (!item.checked) {
-            val remaining = maxOf(((lineTotal(item) - itemPaid(item)) * 100).roundToLong() / 100.0, 0.0)
-            if (remaining > 0) {
+            // list-level discount, tax and charges belong to no single row: never
+            // pay past what the list still owes, and let the last tick close it
+            val pending = listTotals(list).pending
+            val last = list.items.all { it.checked || it.id == itemId }
+            val remaining = r2(maxOf(if (last) pending else minOf(itemRemaining(item), pending), 0.0))
+            if (remaining > 0.005) {
                 addItemPayment(listId, itemId, Payment(id = "", amount = remaining, date = todayStr(), auto = "tick"))
             }
             updateListItem(listId, itemId) { it.copy(checked = true) }
@@ -789,16 +796,18 @@ object AppStore {
 
     fun markAllPaid(listId: String) {
         mapList(listId) { l ->
+            var left = listTotals(l).pending
             l.copy(
-                items = l.items.map { i ->
-                    val remaining = maxOf(((lineTotal(i) - itemPaid(i)) * 100).roundToLong() / 100.0, 0.0)
-                    if (remaining > 0.005) {
+                items = l.items.mapIndexed { idx, i ->
+                    val pay = r2(if (idx == l.items.lastIndex) left else minOf(maxOf(itemRemaining(i), 0.0), left))
+                    if (pay > 0.005) {
+                        left = r2(left - pay)
                         i.copy(
                             checked = true,
-                            payments = i.payments + Payment(id = uid(), amount = remaining, date = todayStr(), auto = "tick", createdAt = now()),
+                            payments = i.payments + Payment(id = uid(), amount = pay, date = todayStr(), auto = "tick", createdAt = now()),
                             updatedAt = now(),
                         )
-                    } else if (lineTotal(i) == 0.0) i.copy(checked = true, updatedAt = now()) else i
+                    } else i.copy(checked = true, updatedAt = now())
                 },
                 updatedAt = now(),
             )
@@ -838,7 +847,7 @@ object AppStore {
         val next = state.notes.map { if (it.id == id) it.copy(deletedAt = now(), updatedAt = now()) else it }
         state.notes = next
         Db.saveNotes(next)
-        if (victim != null) pushUndo("Note moved to Trash") {
+        if (victim != null) pushUndo(t("undo.note")) {
             val restore = state.notes.map { if (it.id == id) victim.copy(deletedAt = null) else it }
             state.notes = restore
             Db.saveNotes(restore)
@@ -863,17 +872,25 @@ object AppStore {
         val reminders = state.reminders
         val existing = reminders.find { it.id == r.id }
         val rec = if (existing != null) {
+            // a new due moment starts a fresh cycle: the old snooze and the
+            // already-fired markers belong to the previous one
+            val moved = r.dueAt != existing.dueAt
             existing.copy(
                 ownerId = r.ownerId, title = r.title, notes = r.notes, kind = r.kind,
                 dueAt = r.dueAt, repeat = r.repeat, leadMinutes = r.leadMinutes,
-                links = r.links, done = r.done, updatedAt = now(),
+                links = r.links, done = r.done, doneAt = if (r.done) existing.doneAt else null,
+                isAlarm = r.isAlarm,
+                snoozedUntil = if (moved) null else existing.snoozedUntil,
+                lastFiredAt = if (moved) null else existing.lastFiredAt,
+                firedLeads = if (moved || r.leadMinutes != existing.leadMinutes) emptyList() else existing.firedLeads,
+                updatedAt = now(),
             )
         } else r.copy(id = r.id.ifBlank { uid() }, createdAt = now(), updatedAt = now())
         val next = if (existing != null) reminders.map { if (it.id == rec.id) rec else it } else listOf(rec) + reminders
         state.reminders = next
         Db.saveReminders(next)
+        cancelReminderNotification(rec.id) // drops lead alerts of the previous version too
         if (!rec.done && rec.deletedAt == null) scheduleReminderNotification(rec)
-        else cancelReminderNotification(rec.id)
     }
 
     fun deleteReminder(id: String) {
@@ -882,7 +899,7 @@ object AppStore {
         state.reminders = next
         Db.saveReminders(next)
         cancelReminderNotification(id)
-        if (victim != null) pushUndo("Reminder moved to Trash") {
+        if (victim != null) pushUndo(t("undo.reminder")) {
             val restore = state.reminders.map { if (it.id == id) victim.copy(deletedAt = null) else it }
             state.reminders = restore
             Db.saveReminders(restore)
@@ -905,7 +922,45 @@ object AppStore {
         cancelReminderNotification(id)
     }
 
-    fun completeReminder(id: String) {
+    /** Ticking a reminder off. A one-shot is done; a REPEATING one moves on to
+     *  the occurrence after the one being ticked (the series never ends by
+     *  itself — delete it or switch the repeat off for that). Returns the next
+     *  due moment for repeating reminders, null otherwise. */
+    fun completeReminder(id: String): Long? {
+        val rec = state.reminders.find { it.id == id } ?: return null
+        if (rec.repeat != "none") {
+            val nextDue = nextOccurrence(rec.dueAt, rec.repeat, maxOf(now(), rec.dueAt))
+            advanceReminder(id, nextDue)
+            return nextDue
+        }
+        markReminderDone(id)
+        return null
+    }
+
+    /** "Done" on an alert that already rang (notification action, alarm
+     *  dialog). A repeating reminder was moved to its next occurrence the
+     *  moment it rang, so this must never skip a second one. */
+    fun acknowledgeReminder(id: String) {
+        val rec = state.reminders.find { it.id == id } ?: return
+        if (rec.repeat == "none") { markReminderDone(id); return }
+        if (rec.dueAt <= now()) { completeReminder(id); return }
+        if (rec.snoozedUntil != null) advanceReminder(id, rec.dueAt)
+        else try { Platform.notify.dismiss(id) } catch (_: Exception) {}
+    }
+
+    private fun advanceReminder(id: String, nextDue: Long) {
+        val next = state.reminders.map {
+            if (it.id == id) it.copy(
+                dueAt = nextDue, snoozedUntil = null, firedLeads = emptyList(), updatedAt = now(),
+            ) else it
+        }
+        state.reminders = next
+        Db.saveReminders(next)
+        cancelReminderNotification(id)
+        next.find { it.id == id }?.let { scheduleReminderNotification(it) }
+    }
+
+    private fun markReminderDone(id: String) {
         val next = state.reminders.map { if (it.id == id) it.copy(done = true, doneAt = now(), updatedAt = now()) else it }
         state.reminders = next
         Db.saveReminders(next)
@@ -926,7 +981,7 @@ object AppStore {
         state.reminders = next
         Db.saveReminders(next)
         cancelReminderNotification(id)
-        next.find { it.id == id }?.let { scheduleReminderNotification(it.copy(dueAt = until)) }
+        next.find { it.id == id }?.let { scheduleReminderNotification(it) }
     }
 
     /** v1.6.17 — the alarm dialog was SHOWN for this due moment: persist
@@ -979,7 +1034,7 @@ object AppStore {
         val next = state.banks.map { if (it.id == id) it.copy(deletedAt = now(), updatedAt = now()) else it }
         state.banks = next
         Db.saveBanks(next)
-        if (victim != null) pushUndo("Account moved to Trash") {
+        if (victim != null) pushUndo(t("undo.bank")) {
             val restore = state.banks.map { if (it.id == id) victim.copy(deletedAt = null) else it }
             state.banks = restore
             Db.saveBanks(restore)
@@ -1060,6 +1115,61 @@ object AppStore {
             if (recordID != null) cur[key] = recordID else cur.remove(key)
             s.copy(speedDial = cur)
         }
+        // older backups kept the key on the contact itself, where it wins over
+        // the settings map: retire it, or a cleared key would still dial
+        if (state.contactX.any { it.speedDial == key }) {
+            val next = state.contactX.map { if (it.speedDial == key) it.copy(speedDial = null, updatedAt = now()) else it }
+            state.contactX = next
+            Db.saveContactX(next)
+        }
+    }
+
+    /** After two phone contacts became one: everything filed under [from] now
+     *  belongs to [into] (ledger, groups, lists, notes, reminders, banks,
+     *  history, favourites, socials, speed dial). Trashed items move too. */
+    fun mergeContactData(from: String, into: String) {
+        if (from == into) return
+        val a = contactOwnerId(from)
+        val b = contactOwnerId(into)
+        fun hit(o: OwnerId?) = o == a
+        if (state.entries.any { hit(it.ownerId) }) { state.entries = state.entries.map { if (hit(it.ownerId)) it.copy(ownerId = b, updatedAt = now()) else it }; Db.saveEntries(state.entries) }
+        if (state.groups.any { hit(it.ownerId) }) { state.groups = state.groups.map { if (hit(it.ownerId)) it.copy(ownerId = b, updatedAt = now()) else it }; Db.saveGroups(state.groups) }
+        if (state.lists.any { hit(it.ownerId) }) { state.lists = state.lists.map { if (hit(it.ownerId)) it.copy(ownerId = b, updatedAt = now()) else it }; Db.saveLists(state.lists) }
+        if (state.notes.any { hit(it.ownerId) }) { state.notes = state.notes.map { if (hit(it.ownerId)) it.copy(ownerId = b, updatedAt = now()) else it }; Db.saveNotes(state.notes) }
+        if (state.reminders.any { hit(it.ownerId) }) { state.reminders = state.reminders.map { if (hit(it.ownerId)) it.copy(ownerId = b, updatedAt = now()) else it }; Db.saveReminders(state.reminders) }
+        if (state.banks.any { hit(it.ownerId) }) { state.banks = state.banks.map { if (hit(it.ownerId)) it.copy(ownerId = b, updatedAt = now()) else it }; Db.saveBanks(state.banks) }
+        if (state.recents.any { hit(it.ownerId) }) { state.recents = state.recents.map { if (hit(it.ownerId)) it.copy(ownerId = b) else it }; Db.saveRecents(state.recents) }
+        if (state.messages.any { hit(it.ownerId) }) { state.messages = state.messages.map { if (hit(it.ownerId)) it.copy(ownerId = b) else it }; Db.saveMessages(state.messages) }
+
+        val old = contactXOf(from)
+        if (old != null) {
+            upsertContactX(
+                into,
+                { x ->
+                    x.copy(
+                        favorite = x.favorite || old.favorite,
+                        tags = (x.tags + old.tags).distinct(),
+                        pinnedNote = x.pinnedNote ?: old.pinnedNote,
+                        speedDial = x.speedDial ?: old.speedDial,
+                        socials = x.socials + old.socials.filter { o -> x.socials.none { it.app == o.app && it.handle == o.handle } },
+                        primaryPhone = x.primaryPhone ?: old.primaryPhone,
+                        updatedAt = now(),
+                    )
+                },
+                { old.copy(recordID = into, updatedAt = now()) },
+            )
+            state.contactX = state.contactX.filter { it.recordID != from }
+            Db.saveContactX(state.contactX)
+        }
+        if (state.settings.speedDial.containsValue(from)) {
+            updateSettings { s -> s.copy(speedDial = s.speedDial.mapValues { if (it.value == from) into else it.value }) }
+        }
+    }
+
+    fun removeDeviceContact(recordID: String) {
+        val next = state.deviceContacts.filter { it.recordID != recordID }
+        state.deviceContacts = next
+        saveCachedContacts(next)
     }
 
     fun setPin(hash: PinHash?) {
@@ -1070,7 +1180,7 @@ object AppStore {
 
     fun moveEntity(kind: String, id: String, ownerId: OwnerId) {
         when (kind) {
-            "entry" -> { val n = state.entries.map { if (it.id == id) it.copy(ownerId = ownerId, updatedAt = now()) else it }; state.entries = n; Db.saveEntries(n) }
+            "entry" -> { val n = state.entries.map { if (it.id == id) it.copy(ownerId = ownerId, groupId = if (it.ownerId == ownerId) it.groupId else null, updatedAt = now()) else it }; state.entries = n; Db.saveEntries(n) }
             "list" -> { val n = state.lists.map { if (it.id == id) it.copy(ownerId = ownerId, updatedAt = now()) else it }; state.lists = n; Db.saveLists(n) }
             "note" -> { val n = state.notes.map { if (it.id == id) it.copy(ownerId = ownerId, updatedAt = now()) else it }; state.notes = n; Db.saveNotes(n) }
             "reminder" -> { val n = state.reminders.map { if (it.id == id) it.copy(ownerId = ownerId, updatedAt = now()) else it }; state.reminders = n; Db.saveReminders(n) }
@@ -1081,6 +1191,8 @@ object AppStore {
 
     fun restoreBackup(data: PersistedData, mode: String) {
         if (mode == "replace") {
+            state.reminders.forEach { cancelReminderNotification(it.id) }
+            val keepPin = state.settings.pinHash // the lock belongs to this phone, not to the file
             state.contactX = data.contactX
             state.entries = data.entries
             state.groups = data.groups
@@ -1090,12 +1202,12 @@ object AppStore {
             state.banks = data.banks
             state.recents = data.recents
             state.messages = data.messages
-            state.settings = data.settings.copy(pinHash = null)
+            state.settings = data.settings.copy(pinHash = keepPin)
             Db.saveContactX(data.contactX); Db.saveEntries(data.entries); Db.saveGroups(data.groups)
             Db.saveLists(data.lists); Db.saveNotes(data.notes); Db.saveReminders(data.reminders)
             Db.saveBanks(data.banks); Db.saveRecents(data.recents); Db.saveMessages(data.messages)
             Db.saveSettings(state.settings)
-            state.reminders.filter { !it.done }.forEach { scheduleReminderNotification(it) }
+            data.reminders.filter { !it.done }.forEach { scheduleReminderNotification(it) }
             return
         }
         // merge — by id, existing records win
@@ -1121,7 +1233,16 @@ object AppStore {
         state.reminders.filter { !it.done }.forEach { scheduleReminderNotification(it) }
     }
 
+    /** Everything the app holds right now, in backup shape. */
+    fun snapshot(): PersistedData = PersistedData(
+        contactX = state.contactX, entries = state.entries, groups = state.groups,
+        lists = state.lists, notes = state.notes, reminders = state.reminders,
+        banks = state.banks, recents = state.recents, messages = state.messages,
+        settings = state.settings,
+    )
+
     fun wipeAll() {
+        state.reminders.forEach { cancelReminderNotification(it.id) }
         Db.wipeStorage()
         Db.removePinFile()
         state.contactX = emptyList(); state.entries = emptyList(); state.groups = emptyList()
@@ -1135,53 +1256,66 @@ object AppStore {
 
     fun scheduleReminderNotification(r: Reminder) {
         try {
-            val at = r.snoozedUntil ?: r.dueAt
-            if (r.done || r.deletedAt != null || at <= now()) return
+            val alarms = alarmsFor(r)
+            if (alarms.isEmpty()) return
             Platform.notify.ensureChannel()
-            // v1.6.16 — pre-localized labels ride along with the alarm so the
-            // rich system notification (kind subtext + Done / Snooze actions)
-            // is in the user's language even when the app is long dead.
-            val kindLabel = when (r.kind) {
-                "payment" -> t("rm.kindPayment")
-                "todo" -> t("rm.kindTodo")
-                "birthday" -> t("rm.kindBirthday")
-                "followup" -> t("rm.kindFollowup")
-                else -> t("rm.kindCustom")
-            }
-            Platform.notify.schedule(
-                r.id, r.title, r.notes ?: "", at, r.kind,
-                kindLabel = kindLabel,
-                doneLabel = t("act.done"),
-                snoozeLabel = t("rm.snooze10"),
-                alarm = r.isAlarm,
-            )
+            Platform.notify.rearmAll(alarms)
         } catch (_: Exception) {}
     }
 
     fun cancelReminderNotification(id: String) {
-        try { Platform.notify.cancel(id) } catch (_: Exception) {}
+        try {
+            Platform.notify.cancel(id)
+            for (lead in REMINDER_LEADS) Platform.notify.cancel(leadAlarmId(id, lead))
+        } catch (_: Exception) {}
     }
 
-    /** v1.6.21 — MAIN-THREAD capture for the boot re-arm: the reminder list +
-     *  localized labels are snapshot reads, so they are built here (called
-     * from a main context) and handed to the binder-only background hop. */
-    fun remindersForRearm(): List<ReminderForAlarm> = try {
-        fun kindLabelOf(kind: String): String = when (kind) {
+    /** Every OS alarm one reminder needs: the due moment itself plus one early
+     *  alert per lead time. Labels are localized here because the alarm fires
+     *  long after the app is gone. A repeating reminder whose moment passed
+     *  while the phone was off is armed for its NEXT occurrence, otherwise the
+     *  series would stay silent until someone opened and edited it. */
+    fun alarmsFor(r: Reminder, nowMs: Long = now()): List<ReminderForAlarm> {
+        if (r.done || r.deletedAt != null) return emptyList()
+        var at = r.snoozedUntil ?: r.dueAt
+        if (at <= nowMs) {
+            if (r.repeat == "none") return emptyList()
+            at = nextOccurrence(r.dueAt, r.repeat, nowMs)
+        }
+        if (at <= nowMs) return emptyList()
+        val kindLabel = when (r.kind) {
             "payment" -> t("rm.kindPayment")
             "todo" -> t("rm.kindTodo")
             "birthday" -> t("rm.kindBirthday")
             "followup" -> t("rm.kindFollowup")
             else -> t("rm.kindCustom")
         }
-        state.reminders
-            .filter { it.deletedAt == null && !it.done && (it.snoozedUntil ?: it.dueAt) > now() }
-            .map {
+        val out = mutableListOf(
+            ReminderForAlarm(
+                r.id, r.title, r.notes ?: "", at, r.kind,
+                kindLabel, t("act.done"), t("rm.snooze10"), alarm = r.isAlarm,
+            )
+        )
+        if (r.snoozedUntil == null) for (lead in r.leadMinutes) {
+            val leadAt = at - lead * 60_000L
+            if (lead <= 0 || leadAt <= nowMs) continue
+            val whenText = "${fdEpoch(at)} · ${ft(at)}"
+            out.add(
                 ReminderForAlarm(
-                    it.id, it.title, it.notes ?: "", it.snoozedUntil ?: it.dueAt, it.kind,
-                    kindLabelOf(it.kind), t("act.done"), t("rm.snooze10"),
-                    alarm = it.isAlarm,
+                    leadAlarmId(r.id, lead), r.title,
+                    if (r.notes.isNullOrBlank()) whenText else "$whenText\n${r.notes}",
+                    leadAt, r.kind, kindLabel, t("act.done"), t("rm.snooze10"), alarm = false,
                 )
-            }
+            )
+        }
+        return out
+    }
+
+    /** MAIN-THREAD capture for the boot re-arm: the reminder list + localized
+     *  labels are snapshot reads, so they are built here (called from a main
+     *  context) and handed to the binder-only background hop. */
+    fun remindersForRearm(): List<ReminderForAlarm> = try {
+        state.reminders.flatMap { alarmsFor(it) }
     } catch (_: Exception) { emptyList() }
 
     fun rearmReminders() {
@@ -1225,7 +1359,8 @@ object AppStore {
                     val o = el.jsonObject
                     DeviceCall(
                         id = o["id"]?.jsonPrimitive?.content ?: return@mapNotNull null,
-                        cachedName = (o["cachedName"] as? kotlinx.serialization.json.JsonPrimitive)?.content,
+                        cachedName = (o["cachedName"] as? kotlinx.serialization.json.JsonPrimitive)
+                            ?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.content?.takeIf { it != "null" },
                         number = o["number"]?.jsonPrimitive?.content ?: "",
                         type = o["type"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0,
                         date = o["date"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L,
@@ -1369,6 +1504,13 @@ object UiStore {
         calculatorPickHandler = onPick
     }
 
+    /** Bumped each time the app returns to the foreground. */
+    var resumeTick by mutableStateOf(0)
+
+    /** Lock-screen brake: wrong PINs in a row, and when the next try is allowed. */
+    var pinMisses = 0
+    var pinWaitUntil by mutableStateOf(0L)
+
     fun pushAlarm(r: Reminder) {
         if (alarmQueue.none { it.id == r.id }) alarmQueue.add(r)
     }
@@ -1381,3 +1523,15 @@ object UiStore {
     fun isEditingContact(): Boolean =
         overlayStack.any { it is Overlay.ContactEdit || it is Overlay.ContactNew }
 }
+
+/** The lead times the reminder editor offers (minutes before the due moment). */
+val REMINDER_LEADS = listOf(10, 60, 1440)
+
+private const val LEAD_MARK = "#lead"
+
+/** Early alerts ride their own OS alarm, so they never replace the real one. */
+fun leadAlarmId(id: String, lead: Int): String = "$id$LEAD_MARK$lead"
+
+fun isLeadAlarmId(alarmId: String): Boolean = alarmId.contains(LEAD_MARK)
+
+fun reminderIdOfAlarm(alarmId: String): String = alarmId.substringBefore(LEAD_MARK)

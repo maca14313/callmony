@@ -1726,15 +1726,14 @@ fun EntryEditOverlay(
                 val nextEnabled = calcText.isNotBlank() || effAmount > 0.005
                 Box(
                     Modifier
-                        .height(30.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(if (nextEnabled) C.brandSoft else C.card)
-                        .border(1.dp, if (nextEnabled) C.brand else C.line, RoundedCornerShape(9.dp))
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (nextEnabled) C.brand else C.chip)
                         .clickable(enabled = nextEnabled) { vibrate(longArrayOf(8)); commitAndSave() }
                         .testTag("calcBtnNext")
-                        .padding(horizontal = 10.dp),
+                        .padding(horizontal = 18.dp),
                     contentAlignment = Alignment.Center,
-                ) { Text(t("ee.calcNext"), fontSize = F.tiny.sp, fontWeight = FontWeight.ExtraBold, color = if (nextEnabled) C.brand else C.faint) }
+                ) { Text(t("ee.calcNext"), fontSize = F.small.sp, fontWeight = FontWeight.SemiBold, color = if (nextEnabled) C.onBrand else C.faint) }
             }
             // the Σ advanced panel — M+ / M− / MR + the memory readout
             if (calcAdvanced) {

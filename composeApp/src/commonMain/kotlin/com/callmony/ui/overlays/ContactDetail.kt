@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -96,12 +97,26 @@ private val SOCIAL_APPS = listOf(
 
 private fun socialIcon(app: String): String = SOCIAL_APPS.find { it.first == app }?.third ?: "link-variant"
 
-private fun socialUrl(link: SocialLink): String = when (link.app) {
-    "telegram" -> "https://t.me/${link.handle.removePrefix("@")}"
-    "whatsapp" -> "https://wa.me/${link.handle.replace(Regex("\\D"), "")}"
-    "instagram" -> "https://instagram.com/${link.handle.removePrefix("@")}"
-    "x" -> "https://x.com/${link.handle.removePrefix("@")}"
-    else -> link.handle
+internal fun socialUrl(link: SocialLink): String {
+    val h = link.handle.trim()
+    if (h.startsWith("http://", true) || h.startsWith("https://", true)) return h
+    val name = h.removePrefix("@")
+    val cc = AppStore.state.settings.countryCode
+    // the chat apps that are addressed by phone number
+    val intl = normalizePhone(h, cc)
+    val isNumber = h.none { it.isLetter() } && h.count { it.isDigit() } >= 7
+    return when (link.app) {
+        "telegram" -> if (isNumber) "https://t.me/+$intl" else "https://t.me/$name"
+        "whatsapp" -> "https://wa.me/$intl"
+        "signal" -> if (isNumber) "https://signal.me/#p/+$intl" else "https://$h"
+        "viber" -> if (isNumber) "viber://chat?number=%2B$intl" else "https://$h"
+        "instagram" -> "https://instagram.com/$name"
+        "x" -> "https://x.com/$name"
+        "facebook" -> "https://facebook.com/$name"
+        "tiktok" -> "https://tiktok.com/@$name"
+        "linkedin" -> if (h.contains("/")) "https://$h" else "https://linkedin.com/in/$name"
+        else -> if (h.contains("://")) h else "https://$h"
+    }
 }
 
 @Composable
@@ -112,7 +127,7 @@ fun ContactDetailOverlay(recordID: String, initialSeg: String? = null) {
     val entries = AppStore.state.entries
     val lists = AppStore.state.lists
     val countryCode = AppStore.state.settings.countryCode
-    var seg by remember { mutableStateOf(initialSeg ?: "ledger") }
+    var seg by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialSeg ?: "ledger") }
     var numPicker by remember { mutableStateOf<String?>(null) } // "call" | "sms" | "whatsapp"
     var moreOpen by remember { mutableStateOf(false) }
     var socialSheet by remember { mutableStateOf<String?>(null) }
@@ -155,15 +170,14 @@ fun ContactDetailOverlay(recordID: String, initialSeg: String? = null) {
             return
         }
         when (action) {
-            "call" -> Calls.placeCall(number)
+            "call" -> Calls.placeCallWithToast(number)
             "sms" -> Messengers.smsLink(number)
             "whatsapp" -> {
                 val text = when {
-                    balance > 0 -> "Hi ${displayName(contact)}, a reminder that ${money(kotlin.math.abs(balance))} is still to be settled (${fdEpoch(com.callmony.lib.now())})."
-                    balance < 0 -> "Hi ${displayName(contact)}, I'd like to settle up ${money(kotlin.math.abs(balance))} that I owe you. How would you like to receive it?"
+                    balance > 0.005 -> t("msg.theyOwe", mapOf("name" to displayName(contact), "amount" to money(balance), "date" to fdEpoch(com.callmony.lib.now())))
+                    balance < -0.005 -> t("msg.youOwe", mapOf("name" to displayName(contact), "amount" to money(-balance)))
                     else -> null
                 }
-                AppStore.logMessage(ownerId, "whatsapp", text ?: "")
                 Messengers.waLink(number, text)
             }
         }
@@ -192,7 +206,7 @@ fun ContactDetailOverlay(recordID: String, initialSeg: String? = null) {
         Triple("message-text-outline", t("act.sms")) { runAction("sms") },
         Triple("whatsapp", t("act.whatsapp")) { runAction("whatsapp") },
         Triple("send", t("act.telegram")) { tgPicker = true },
-        Triple("email-outline", t("act.email")) { emailPicker = true },
+        Triple("dots-horizontal-circle-outline", t("cd.more")) { moreOpen = true },
     )
 
     fun toggleFav() {
@@ -222,7 +236,7 @@ fun ContactDetailOverlay(recordID: String, initialSeg: String? = null) {
         // icon beside the number still DIALS directly (v1.6.18), and
         // long-pressing the number still COPIES it.
         onSubtitleTap = if (phone != null) ({ runAction("call") }) else null,
-        onSubtitleIconTap = if (phone != null) ({ Calls.placeCall(phone) }) else null,
+        onSubtitleIconTap = if (phone != null) ({ Calls.placeCallWithToast(phone) }) else null,
         avatar = { Avatar(contact, size = 34) },
         headerRight = {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -243,157 +257,52 @@ fun ContactDetailOverlay(recordID: String, initialSeg: String? = null) {
             Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp)
-                .padding(top = 8.dp, bottom = 32.dp),
+                .padding(top = 4.dp, bottom = 32.dp),
         ) {
-            // balance line — v1.6.25 compact: sits directly beneath the
-            // header (redesign spec), tighter 8dp follow space.
-            // v1.6.27 — THE HISTORY ICON rides IN THIS ROW (user report:
-            // "make the history icon before beside where the total and the
-            // settled up shows in the same row before them") — one tap
-            // jumps to the Info tab, whose first block is this contact's
-            // full call history.
-            // v1.6.31 — LEFT-ANCHORED WITH BREATHING ROOM.
-            // v1.6.36 (user report: "under it there is the history btn,
-            // where the amount shows and the settled up — remove the
-            // settled up and move the where the amount shows to the middle
-            // horizontaly"): the they-owe/settled-up TEXT label is GONE;
-            // the amount pill now sits truly CENTERED in the row (the
-            // history chip keeps the left edge, open-lists/badges keep the
-            // right), so the eye lands on the number itself.
-            Box(
-                Modifier.fillMaxWidth().padding(bottom = 8.dp).heightIn(min = 34.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                // the amount — dead center, whatever sits beside it
-                Row(
-                    Modifier
-                        .padding(horizontal = 46.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(
-                            when {
-                                kotlin.math.abs(balance) < 0.005 -> C.cardAlt
-                                balance > 0 -> Color(0x2416a085)
-                                else -> Color(0x1fd64545)
-                            }
-                        )
-                        .border(1.dp, C.line, RoundedCornerShape(999.dp))
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    MdiIcon(
-                        when {
-                            balance > 0.005 -> "arrow-bottom-left"
-                            balance < -0.005 -> "arrow-top-right"
-                            else -> "scale-balance"
-                        },
-                        13,
-                        when {
-                            balance > 0.005 -> C.green
-                            balance < -0.005 -> C.red
-                            else -> C.sub
-                        },
-                    )
-                    Money(balance, signed = true, colorize = true, size = 15, weight = FontWeight.ExtraBold, compact = true)
-                }
-                // the history chip — left edge, as since v1.6.31
-                Box(Modifier.align(Alignment.CenterStart)) {
-                    Box(
-                        Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(17.dp))
-                            .background(C.brandSoft)
-                            .border(1.dp, C.brand, RoundedCornerShape(17.dp))
-                            .clickable { seg = "info" },
-                        contentAlignment = Alignment.Center,
-                    ) { MdiIcon("history", 20, C.brand) }
-                }
-                // open-lists note + blocked badge — right edge
-                Row(
-                    Modifier.align(Alignment.CenterEnd),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (pendingLists > 0.005) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("(${t("lg.openLists")}: ", fontSize = 11.sp, color = C.faint)
-                            Money(pendingLists, signed = true, size = 11, weight = FontWeight.SemiBold, compact = true)
-                            Text(")", fontSize = 11.sp, color = C.faint)
-                        }
-                    }
-                    // v1.6.18 — blocked contacts carry a red badge on the navbar row
-                    if (phone != null && Calls.isBlocked(phone)) {
-                        Pill(t("cd.blocked"), "red")
-                    }
-                }
-            }
-            // first action row — v1.6.26: side-scrolling communication strip
-            // + a FIXED More tile at the end (never scrolls away).
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                // the scrollable part
-                Box(Modifier.weight(1f)) {
-                    ScrollRow {
-                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            scrollActions.forEach { (icon, label, run) ->
-                                Column(
-                                    Modifier
-                                        .width(64.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable { run() }
-                                        .padding(vertical = 7.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    MdiIcon(icon, 20, C.brand)
-                                    Text(
-                                        label,
-                                        fontSize = F.tiny.sp,
-                                        color = C.sub,
-                                        fontWeight = FontWeight.Bold,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                // the FIXED More tile — stays put while the strip scrolls
-                Column(
-                    Modifier
-                        .padding(start = 4.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(C.brandSoft)
-                        .border(1.dp, C.brand, RoundedCornerShape(10.dp))
-                        .clickable { moreOpen = true }
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    MdiIcon("dots-horizontal-circle-outline", 20, C.brand)
+            // balance: one plain line, the amount in its own colour
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
                     Text(
-                        t("cd.more"),
-                        fontSize = F.tiny.sp,
-                        color = C.brand,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        when {
+                            balance > 0.005 -> t("cd.theyOweYou")
+                            balance < -0.005 -> t("cd.youOweThem")
+                            else -> t("lg.net")
+                        },
+                        fontSize = F.tiny.sp, color = C.sub,
                     )
+                    com.callmony.ui.kit.BigMoney(kotlin.math.abs(balance) * if (balance < 0) -1 else 1, size = 28, colorize = true)
+                    if (kotlin.math.abs(pendingLists) > 0.005) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(t("lg.openLists"), fontSize = F.tiny.sp, color = C.sub)
+                            Money(pendingLists, signed = true, size = F.tiny, compact = true)
+                        }
+                    }
+                }
+                if (phone != null && Calls.isBlocked(phone)) Pill(t("cd.blocked"), "red")
+                IconBtn("history", { seg = "info" }, size = 44, color = C.sub)
+            }
+            // quick actions
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 10.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                scrollActions.forEach { (icon, label, run) ->
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { run() }
+                            .padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(Modifier.size(44.dp).clip(CircleShape).background(C.chip), contentAlignment = Alignment.Center) {
+                            MdiIcon(icon, 20, C.brand)
+                        }
+                        com.callmony.ui.kit.FitText(label, F.tiny, C.ink, FontWeight.Medium, minSize = 10)
+                    }
                 }
             }
-            // segmented tabs — v1.6.26: EVERY TAB CARRIES ITS ICON and the
-            // BANK tab gets its own colour (user report: "make the tabs below
-            // it with icons and give the bank different color"). The second
-            // icon row is gone — these tabs ARE the navigation now.
             Segmented(
                 listOf(
                     Triple("ledger", t("tab.ledger"), null),
@@ -414,28 +323,12 @@ fun ContactDetailOverlay(recordID: String, initialSeg: String? = null) {
                         else -> "information-outline"
                     }
                 },
-                tintOf = { key -> if (key == "bank") C.blue else null },
+                inset = 16.dp,
             ) { seg = it }
             // v1.6.18 — SECTION SEPARATION; v1.6.25 compact (4dp system):
             // 6dp to the hairline, 8dp to the tab body card, 16dp card
             // corners, 10dp inset.
-            Spacer(Modifier.height(6.dp))
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(C.line)
-                    .padding(0.dp),
-            )
-            Spacer(Modifier.height(8.dp))
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(C.card)
-                    .border(1.dp, C.line, RoundedCornerShape(16.dp))
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
-            ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 6.dp)) {
                 if (!bodyReady) {
                     Box(Modifier.fillMaxWidth().padding(vertical = 34.dp), contentAlignment = Alignment.Center) { Spinner(22) }
                 } else {
@@ -474,7 +367,7 @@ fun ContactDetailOverlay(recordID: String, initialSeg: String? = null) {
             },
             // v1.6.26 — favourite-number stars in the chooser
             recordID = recordID,
-            favouriteNumber = primaryPhone(contact),
+            favouriteNumber = xEntry?.primaryPhone,
         )
     }
 
@@ -537,7 +430,7 @@ fun ContactDetailOverlay(recordID: String, initialSeg: String? = null) {
                             val digits = normalizePhone(p.number, countryCode).replace(Regex("\\D"), "")
                             if (digits.length >= 7) {
                                 add(MoreTileSpec("whatsapp", "WhatsApp", Color(0xFF1faa53)) { Messengers.waLink(p.number) })
-                                add(MoreTileSpec("send", "Telegram", C.blue) { Messengers.tgLink(digits) })
+                                add(MoreTileSpec("send", "Telegram", C.blue) { Messengers.tgLink(p.number) })
                             }
                         }
                         socials.forEach { s ->
@@ -546,8 +439,6 @@ fun ContactDetailOverlay(recordID: String, initialSeg: String? = null) {
                                 Platform.share.openUrl(socialUrl(s))
                             })
                         }
-                        add(MoreTileSpec("plus", t("ce.addSocial"), C.brand) { moreOpen = false; socialSheet = "telegram" })
-                        add(MoreTileSpec("pencil-outline", t("cd.editContact"), C.brand) { moreOpen = false; UiStore.open(Overlay.ContactEdit(recordID)) })
                     },
                 )
                 Divider()
@@ -572,7 +463,7 @@ fun ContactDetailOverlay(recordID: String, initialSeg: String? = null) {
                     Triple("card-account-details-outline", t("cd.shareVcard")) { shareContactVcard(contact) },
                     Triple("email-outline", t("act.email")) { email?.let { Messengers.mailTo(it) } ?: Toasts.toast(t("cd.noEmail"), "error") },
                     Triple("content-copy", t("cd.copyNumber")) { copyNumber() },
-                    Triple("dialpad", t("cd.openInDialer")) { phone?.let { Platform.calls.dial(it) } },
+                    Triple("dialpad", t("cd.openInDialer")) { phone?.let { Platform.calls.dial(it) } ?: Toasts.toast(t("cd.noPhone"), "error") },
                 ).forEach { (icon, label, run) ->
                     PressableRow(onClick = { moreOpen = false; run() }) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -626,7 +517,7 @@ fun ContactDetailOverlay(recordID: String, initialSeg: String? = null) {
         BottomSheet(title = prettyPhone(number, countryCode), onClose = { phoneSheet = null }) {
             Column {
                 listOf(
-                    Triple("phone", t("act.call")) { Calls.placeCall(number) },
+                    Triple("phone", t("act.call")) { Calls.placeCallWithToast(number) },
                     Triple("whatsapp", t("act.whatsapp")) { Messengers.waLink(number) },
                     Triple("message-text-outline", t("act.sms")) { Messengers.smsLink(number) },
                     Triple("content-copy", t("act.copy")) { Platform.share.copyText(number); Toasts.toast(t("act.copied")) },
@@ -669,57 +560,19 @@ fun ContactInfo(
             .take(10)
     }
 
+    fun copy(text: String) { Platform.share.copyText(text); Toasts.toast(t("act.copied")) }
+
     Column {
-        // call history
-        InfoBlock(t("cd.callHistory")) {
-            if (history.isEmpty()) {
-                Text(t("cd.noCallsYet"), fontSize = F.tiny.sp, color = C.faint)
-            }
-            history.forEach { c ->
-                val dir = when (c.type) {
-                    2 -> "outgoing" to "phone-outgoing"
-                    3, 5, 6 -> "missed" to "phone-missed"
-                    else -> "incoming" to "phone-incoming"
-                }
-                PressableRow(onClick = { Calls.placeCall(c.number) }) {
-                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MdiIcon(dir.second, 15, when (dir.first) {
-                            "missed" -> C.red
-                            "incoming" -> C.green
-                            else -> C.brand
-                        })
-                        Text(
-                            "${t("cd.${dir.first}")} · ${relTimeOf(c.date)} · ${ft(c.date)}" + (if (c.duration > 0) " · ${durationStr(c.duration)}" else ""),
-                            fontSize = F.small.sp,
-                            color = C.ink,
-                            modifier = Modifier.weight(1f),
-                        )
-                        MdiIcon("phone-outline", 16, C.brand)
-                    }
-                }
-            }
-        }
-        contact.birthday?.let {
-            InfoBlock(t("cd.birthday")) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MdiIcon("cake-variant-outline", 17, C.amber)
-                    Text(fd(it), fontSize = F.small.sp, color = C.ink)
-                }
-            }
-        }
         if (contact.phones.isNotEmpty()) {
             InfoBlock(t("cd.phones")) {
                 contact.phones.forEach { p ->
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { onPhoneOptions(p.number) },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    InfoLine(
+                        "phone-outline", prettyPhone(p.number, countryCode), phoneLabel(p.label),
+                        onPress = { onPhoneOptions(p.number) },
                     ) {
-                        Pill(p.label, "brand")
-                        Text(prettyPhone(p.number, countryCode), fontSize = F.small.sp, color = C.ink, modifier = Modifier.weight(1f))
-                        if (isPrimaryMark(p.number, contact)) MdiIcon("star", 14, Color(0xFFb97d10))
-                        IconBtn("content-copy", { Platform.share.copyText(p.number); Toasts.toast(t("act.copied")) }, size = 28)
-                        IconBtn("phone-outline", { Calls.placeCall(p.number) }, size = 28)
+                        if (contact.phones.size > 1 && isPrimaryMark(p.number, contact)) MdiIcon("star", 16, C.amber)
+                        IconBtn("content-copy", { copy(p.number) }, size = 40, color = C.sub)
+                        IconBtn("phone", { Calls.placeCallWithToast(p.number) }, size = 40, color = C.brand)
                     }
                 }
             }
@@ -727,88 +580,85 @@ fun ContactInfo(
         if (contact.emails.isNotEmpty()) {
             InfoBlock(t("cd.emails")) {
                 contact.emails.forEach { e ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Pill(e.label, "brand")
-                        Text(e.address, fontSize = F.small.sp, color = C.blue, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        IconBtn("content-copy", { Platform.share.copyText(e.address); Toasts.toast(t("act.copied")) }, size = 28)
+                    InfoLine("email-outline", e.address, phoneLabel(e.label), onPress = { Messengers.mailTo(e.address) }) {
+                        IconBtn("content-copy", { copy(e.address) }, size = 40, color = C.sub)
                     }
                 }
             }
         }
-        // socials — auto rows from numbers + saved socials + dashed add
         InfoBlock(t("cd.socials")) {
-            // auto rows from number
             contact.phones.forEach { p ->
-                val digits = normalizePhone(p.number, countryCode).replace(Regex("\\D"), "")
-                if (digits.length >= 7) {
-                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MdiIcon("whatsapp", 16, Color(0xFF1faa53))
-                        Text("WhatsApp · ${p.number}", fontSize = F.small.sp, color = C.ink, modifier = Modifier.weight(1f))
-                        IconBtn("open-in-new", { Messengers.waLink(p.number) }, size = 28)
+                if (normalizePhone(p.number, countryCode).count { it.isDigit() } >= 7) {
+                    val pretty = prettyPhone(p.number, countryCode)
+                    InfoLine("whatsapp", "WhatsApp", pretty, tint = Color(0xFF1faa53), onPress = { Messengers.waLink(p.number) }) {
+                        MdiIcon("open-in-new", 18, C.faint)
                     }
-                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MdiIcon("send", 16, C.blue)
-                        Text("Telegram · ${p.number}", fontSize = F.small.sp, color = C.ink, modifier = Modifier.weight(1f))
-                        IconBtn("open-in-new", { Messengers.tgLink(digits) }, size = 28)
+                    InfoLine("send", "Telegram", pretty, tint = C.blue, onPress = { Messengers.tgLink(p.number) }) {
+                        MdiIcon("open-in-new", 18, C.faint)
                     }
                 }
             }
             socials.forEach { s ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MdiIcon(socialIcon(s.app), 16, C.sub)
-                    // v1.6.26 — the user-given label leads when present
-                    // ("Work Telegram · @handle"), else the plain app name
-                    Text(
-                        "${s.label.ifEmpty { SOCIAL_APPS.find { it.first == s.app }?.second ?: s.app }} · ${s.handle}",
-                        fontSize = F.small.sp,
-                        color = C.ink,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    IconBtn("open-in-new", { Platform.share.openUrl(socialUrl(s)) }, size = 28)
-                    IconBtn("trash-can-outline", { onRemoveSocial(s.id) }, size = 28, danger = true)
-                }
+                InfoLine(
+                    socialIcon(s.app),
+                    s.label.ifEmpty { SOCIAL_APPS.find { it.first == s.app }?.second ?: s.app },
+                    s.handle,
+                    onPress = { Platform.share.openUrl(socialUrl(s)) },
+                ) { IconBtn("trash-can-outline", { onRemoveSocial(s.id) }, size = 40, danger = true) }
             }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 6.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .border(1.dp, C.line, RoundedCornerShape(12.dp))
-                    .clickable { onAddSocial("telegram") }
-                    .padding(vertical = 9.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                MdiIcon("plus", 15, C.brand)
-                Text(" ${t("ce.addSocial")}", fontSize = F.small.sp, color = C.brand, fontWeight = FontWeight.Bold)
-            }
+            InfoLine("plus", t("ce.addSocial"), tint = C.brand, onPress = { onAddSocial("telegram") })
         }
-        if (contact.addresses.isNotEmpty()) {
-            InfoBlock(t("cd.addresses")) {
-                contact.addresses.forEach { a ->
-                    PressableRow(onClick = { Platform.share.copyText(a.formatted); Toasts.toast(t("act.copied")) }) {
-                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Pill(a.label, "brand")
-                            Text(a.formatted, fontSize = F.small.sp, color = C.sub, modifier = Modifier.weight(1f), maxLines = 2)
+        contact.birthday?.let {
+            InfoBlock(t("cd.birthday")) {
+                val ownerId = contactOwnerId(contact.recordID)
+                val has = AppStore.state.reminders.any { r -> r.ownerId == ownerId && r.kind == "birthday" && r.deletedAt == null }
+                InfoLine(
+                    "cake-variant-outline",
+                    if (it.startsWith("--")) com.callmony.lib.fdShort("2000${it.drop(1)}") else fd(it),
+                ) {
+                    if (!has) IconBtn("bell-plus-outline", {
+                        com.callmony.lib.nextBirthdayAt(it)?.let { at ->
+                            AppStore.saveReminder(
+                                com.callmony.model.Reminder(
+                                    id = com.callmony.lib.uid(), ownerId = ownerId,
+                                    title = "${t("cd.birthday")} · ${displayName(contact)}",
+                                    kind = "birthday", dueAt = at, repeat = "yearly",
+                                )
+                            )
+                            Toasts.toast(t("rm.savedCountdown", mapOf("left" to com.callmony.lib.timeLeftStr(at))))
                         }
-                    }
+                    }, size = 40, color = C.brand)
                 }
             }
         }
         if (!contact.company.isNullOrEmpty() || !contact.jobTitle.isNullOrEmpty()) {
             InfoBlock(t("cd.work")) {
-                Text(
-                    listOfNotNull(contact.company, contact.jobTitle).joinToString(" · "),
-                    fontSize = F.small.sp,
-                    color = C.ink,
-                )
+                InfoLine("domain", contact.company?.ifEmpty { null } ?: contact.jobTitle!!, contact.jobTitle.takeIf { !contact.company.isNullOrEmpty() })
+            }
+        }
+        if (contact.addresses.isNotEmpty()) {
+            InfoBlock(t("cd.addresses")) {
+                contact.addresses.forEach { a ->
+                    InfoLine("map-marker-outline", a.formatted, phoneLabel(a.label), onPress = { copy(a.formatted) })
+                }
             }
         }
         contact.note?.let {
-            if (it.isNotEmpty()) {
-                InfoBlock(t("ce.note")) { Text(it, fontSize = F.small.sp, color = C.sub) }
+            if (it.isNotEmpty()) InfoBlock(t("ce.note")) { Text(it, fontSize = 15.sp, color = C.ink, modifier = Modifier.padding(vertical = 6.dp)) }
+        }
+        InfoBlock(t("cd.callHistory")) {
+            if (history.isEmpty()) Text(t("cd.noCallsYet"), fontSize = F.small.sp, color = C.sub, modifier = Modifier.padding(vertical = 6.dp))
+            history.forEach { c ->
+                val (dir, icon, tint) = when (c.type) {
+                    2 -> Triple("outgoing", "phone-outgoing", C.brand)
+                    3, 5, 6 -> Triple("missed", "phone-missed", C.red)
+                    else -> Triple("incoming", "phone-incoming", C.green)
+                }
+                InfoLine(
+                    icon, t("cd.$dir"),
+                    "${relTimeOf(c.date)} · ${ft(c.date)}" + if (c.duration > 0) " · ${durationStr(c.duration)}" else "",
+                    tint = tint, onPress = { Calls.placeCallWithToast(c.number) },
+                )
             }
         }
     }
@@ -824,19 +674,36 @@ private fun isPrimaryMark(number: String, contact: DeviceContact): Boolean {
 @Composable
 private fun InfoBlock(title: String, children: @Composable () -> Unit) {
     val C = C()
-    // v1.6.18 — soft card + hairline per block: visual FILLING between the
-    // sections (the tab read as one flat slab before).
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(bottom = 8.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(C.card)
-            .border(1.dp, C.line, RoundedCornerShape(12.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-    ) {
-        Text(title, fontSize = F.small.sp, fontWeight = FontWeight.ExtraBold, color = C.sub, modifier = Modifier.padding(bottom = 4.dp))
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp)) {
+        Text(title, fontSize = F.tiny.sp, fontWeight = FontWeight.SemiBold, color = C.sub, modifier = Modifier.padding(bottom = 4.dp))
         children()
+    }
+}
+
+/** One line of the info tab: icon, text (with an optional caption), actions. */
+@Composable
+private fun InfoLine(
+    icon: String,
+    text: String,
+    caption: String? = null,
+    tint: Color? = null,
+    onPress: (() -> Unit)? = null,
+    actions: @Composable () -> Unit = {},
+) {
+    val C = C()
+    Row(
+        Modifier.fillMaxWidth()
+            .then(if (onPress != null) Modifier.clip(RoundedCornerShape(12.dp)).clickable { onPress() } else Modifier)
+            .heightIn(min = 48.dp).padding(vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        MdiIcon(icon, 20, tint ?: C.sub)
+        Column(Modifier.weight(1f)) {
+            Text(text, fontSize = 15.sp, color = C.ink)
+            if (!caption.isNullOrEmpty()) Text(caption, fontSize = F.tiny.sp, color = C.sub)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) { actions() }
     }
 }
 
@@ -980,7 +847,7 @@ fun TelegramPickerSheet(
                 }
             }
             numbers.forEach { n ->
-                PressableRow(onClick = { Messengers.tgLink(normalizePhone(n, countryCode).replace(Regex("\\D"), "")); onClose() }) {
+                PressableRow(onClick = { Messengers.tgLink(n); onClose() }) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         MdiIcon("send", 18, C.sub)
                         Text(prettyPhone(n, countryCode), fontSize = F.body.sp, color = C.ink, modifier = Modifier.weight(1f))
@@ -1043,11 +910,11 @@ fun AddSocialSheet(
 ) {
     val C = C()
     var app by remember { mutableStateOf(initialApp) }
+    val suggested = phoneNumber?.let { "+" + normalizePhone(it, countryCode) } ?: ""
+    fun suggestFor(key: String) = if (key in setOf("telegram", "whatsapp", "signal", "viber")) suggested else ""
     var handle by remember(initialApp) {
         mutableStateOf(
-            if (app == "telegram" || app == "whatsapp")
-                phoneNumber?.let { normalizePhone(it, countryCode).replace(Regex("\\D"), "") } ?: ""
-            else ""
+            suggestFor(app)
         )
     }
     // v1.6.26 — the LABEL the tile shows ("Work", "Family"…); optional —
@@ -1065,7 +932,11 @@ fun AddSocialSheet(
                                 Modifier
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(if (app == key) C.brandSoft else C.chip)
-                                    .clickable { app = key }
+                                    .clickable {
+                                        // keep what was typed; only swap the suggestion
+                                        if (handle.isBlank() || handle == suggested) handle = suggestFor(key)
+                                        app = key
+                                    }
                                     .padding(horizontal = 10.dp, vertical = 8.dp),
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1087,7 +958,7 @@ fun AddSocialSheet(
                 label = t("ce.socialPlaceholder"),
                 value = handle,
                 onChangeText = { handle = it },
-                placeholder = if (app == "other") "https://…" else "@username",
+                placeholder = if (app == "other") "https://…" else if (suggestFor(app).isNotEmpty() || app in setOf("whatsapp", "signal", "viber")) "+251…" else "@username",
             )
             Btn(label = t("act.save"), onPress = {
                 if (handle.isNotBlank()) {

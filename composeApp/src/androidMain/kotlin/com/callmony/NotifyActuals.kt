@@ -70,9 +70,8 @@ class AndroidNotify : NotifyService {
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             if (nm.getNotificationChannel(CHANNEL_ID) == null) {
                 val ch = NotificationChannel(
-                    CHANNEL_ID, "Reminders", NotificationManager.IMPORTANCE_HIGH,
+                    CHANNEL_ID, com.callmony.i18n.t("tab.reminders"), NotificationManager.IMPORTANCE_HIGH,
                 ).apply {
-                    description = "Reminder alerts — due dates, follow-ups, birthdays and payments"
                     enableVibration(true)
                     vibrationPattern = longArrayOf(0, 220, 110, 220)
                     enableLights(true)
@@ -96,9 +95,8 @@ class AndroidNotify : NotifyService {
         val mgr = nm ?: ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (mgr.getNotificationChannel(ALARM_CHANNEL_ID) == null) {
             val ch = NotificationChannel(
-                ALARM_CHANNEL_ID, "Reminder alarms", NotificationManager.IMPORTANCE_HIGH,
+                ALARM_CHANNEL_ID, "${com.callmony.i18n.t("tab.reminders")} · ${com.callmony.i18n.t("rm.alarm")}", NotificationManager.IMPORTANCE_HIGH,
             ).apply {
-                description = "Reminders set as alarms — they ring on the alarm stream, audible over silent mode"
                 setSound(
                     android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM),
                     android.media.AudioAttributes.Builder()
@@ -118,9 +116,7 @@ class AndroidNotify : NotifyService {
 
     override fun hasNotifPermission(): Boolean {
         val ctx = AndroidPlatform.appContext
-        return if (Build.VERSION.SDK_INT >= 33) {
-            AndroidPlatform.hasPerm(android.Manifest.permission.POST_NOTIFICATIONS)
-        } else NotificationManagerCompat.from(ctx).areNotificationsEnabled()
+        return NotificationManagerCompat.from(ctx).areNotificationsEnabled()
     }
 
     override fun requestNotifPermission(onResult: (Boolean) -> Unit) {
@@ -166,6 +162,10 @@ class AndroidNotify : NotifyService {
         NotificationManagerCompat.from(ctx).cancel(id.hashCode())
     }
 
+    override fun dismiss(id: String) {
+        NotificationManagerCompat.from(AndroidPlatform.appContext).cancel(id.hashCode())
+    }
+
     override fun rearmAll(reminders: List<ReminderForAlarm>) {
         for (r in reminders) schedule(r.id, r.title, r.body, r.dueAt, r.kind, r.kindLabel, r.doneLabel, r.snoozeLabel, r.alarm)
     }
@@ -192,11 +192,13 @@ class AndroidNotify : NotifyService {
     }
 
     override fun requestExactAlarmPermission() {
-        if (Build.VERSION.SDK_INT in 31..32) {
+        if (Build.VERSION.SDK_INT >= 31) {
             val ctx = AndroidPlatform.appContext
             try {
                 ctx.startActivity(
-                    Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+                        .setData(android.net.Uri.parse("package:${ctx.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 )
             } catch (_: Exception) {}
         }
@@ -267,7 +269,9 @@ class AndroidNotify : NotifyService {
 
 class AlarmReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val id = intent.getStringExtra("id") ?: return
+        val alarmId = intent.getStringExtra("id") ?: return
+        val id = com.callmony.lib.reminderIdOfAlarm(alarmId)
+        val isLead = com.callmony.lib.isLeadAlarmId(alarmId)
         val title = intent.getStringExtra("title") ?: "Reminder"
         val body = intent.getStringExtra("body") ?: ""
         val kindLabel = intent.getStringExtra("kindLabel") ?: ""
@@ -289,11 +293,12 @@ class AlarmReceiver : android.content.BroadcastReceiver() {
             val contentPi = PendingIntent.getActivity(
                 ctx, id.hashCode(),
                 Intent(ctx, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                    .putExtra(MainActivity.EXTRA_OPEN_TAB, "reminders")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            val donePi = NotificationActionReceiver.pending(ctx, id, NotificationActionReceiver.ACTION_DONE)
-            val snoozePi = NotificationActionReceiver.pending(ctx, id, NotificationActionReceiver.ACTION_SNOOZE)
+            val donePi = NotificationActionReceiver.pending(ctx, id, NotificationActionReceiver.ACTION_DONE, kindLabel, doneLabel, snoozeLabel)
+            val snoozePi = NotificationActionReceiver.pending(ctx, id, NotificationActionReceiver.ACTION_SNOOZE, kindLabel, doneLabel, snoozeLabel)
 
             val channel = if (isAlarm) AndroidNotify.ALARM_CHANNEL_ID else AndroidNotify.CHANNEL_ID
             val builder = NotificationCompat.Builder(ctx, channel)
@@ -310,6 +315,8 @@ class AlarmReceiver : android.content.BroadcastReceiver() {
                 .setAutoCancel(true)
                 .setShowWhen(true)
                 .setWhen(System.currentTimeMillis())
+            // an early heads-up has nothing to resolve yet, so no Done / Snooze
+            if (!isLead) builder
                 .addAction(R.drawable.ic_stat_done, doneLabel, donePi)
                 .addAction(R.drawable.ic_stat_snooze, snoozeLabel, snoozePi)
             if (kindLabel.isNotBlank()) builder.setSubText(kindLabel)
@@ -327,6 +334,7 @@ class AlarmReceiver : android.content.BroadcastReceiver() {
          * process alive while the JSON surgery + reschedule run).
          * v1.6.18: the load-modify-save runs as ONE atomic block on the
          * Persist queue — ordered with every UI write, never racing them. */
+        if (isLead) return // the reminder itself has not come due
         val pending = goAsync()
         // v1.6.21 — single-writer snapshot rule: read the live flag on the MAIN
         // thread (onReceive) instead of from the worker, and post the live
@@ -338,7 +346,15 @@ class AlarmReceiver : android.content.BroadcastReceiver() {
             try {
                 if (live) {
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        try { AppStore.fireReminder(id) } catch (_: Exception) {}
+                        try {
+                            // on screen: ring inside the app as well, before a
+                            // repeating reminder moves on to its next date
+                            val rec = AppStore.state.reminders.find { it.id == id }
+                            if (rec != null && !rec.done && rec.deletedAt == null && com.callmony.lib.UiStore.appInForeground) {
+                                com.callmony.lib.UiStore.pushAlarm(rec)
+                            }
+                            if (rec?.repeat == "none") AppStore.markReminderFired(id) else AppStore.fireReminder(id)
+                        } catch (_: Exception) {}
                     }
                 } else {
                     com.callmony.lib.Persist.postAndWait {
@@ -350,10 +366,9 @@ class AlarmReceiver : android.content.BroadcastReceiver() {
                                 if (it.id == id) it.copy(dueAt = nextDue, lastFiredAt = nowMs, firedLeads = emptyList(), snoozedUntil = null) else it
                             }
                             Db.saveReminders(next)
-                            (Platform.notify as? AndroidNotify)?.schedule(
-                                rec.id, rec.title, rec.notes ?: "", nextDue, rec.kind,
-                                alarm = rec.isAlarm,
-                            )
+                            next.find { it.id == id }?.let {
+                                rearmHeadless(it, kindLabel, doneLabel, snoozeLabel)
+                            }
                         }
                     }
                 }
@@ -373,6 +388,9 @@ class NotificationActionReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getStringExtra("id") ?: return
         val action = intent.action ?: return
+        val kindLabel = intent.getStringExtra("kindLabel") ?: ""
+        val doneLabel = intent.getStringExtra("doneLabel") ?: ""
+        val snoozeLabel = intent.getStringExtra("snoozeLabel") ?: ""
         if (!AndroidPlatform.isReady()) AndroidPlatform.init(context.applicationContext)
         val ctx = AndroidPlatform.appContext
         // v1.6.21 — single-writer snapshot rule: read the live flag on the
@@ -389,7 +407,7 @@ class NotificationActionReceiver : android.content.BroadcastReceiver() {
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
                         try {
                             when (action) {
-                                ACTION_DONE -> AppStore.completeReminder(id)
+                                ACTION_DONE -> AppStore.acknowledgeReminder(id)
                                 ACTION_SNOOZE -> AppStore.snoozeReminder(id, now + 10 * 60000L)
                             }
                         } catch (_: Exception) {}
@@ -399,7 +417,8 @@ class NotificationActionReceiver : android.content.BroadcastReceiver() {
                         when (action) {
                             ACTION_DONE -> {
                                 val next = Db.loadAll().reminders.map {
-                                    if (it.id == id) it.copy(done = true, doneAt = now, updatedAt = now) else it
+                                    // repeating: already moved to its next date when it rang
+                                    if (it.id == id && it.repeat == "none") it.copy(done = true, doneAt = now, updatedAt = now) else it
                                 }
                                 Db.saveReminders(next)
                             }
@@ -410,10 +429,7 @@ class NotificationActionReceiver : android.content.BroadcastReceiver() {
                                 }
                                 Db.saveReminders(next)
                                 next.find { it.id == id }?.let { rec ->
-                                    (Platform.notify as? AndroidNotify)?.schedule(
-                                        rec.id, rec.title, rec.notes ?: "", until, rec.kind,
-                                        alarm = rec.isAlarm,
-                                    )
+                                    rearmHeadless(rec, kindLabel, doneLabel, snoozeLabel)
                                 }
                             }
                         }
@@ -452,14 +468,36 @@ class NotificationActionReceiver : android.content.BroadcastReceiver() {
         const val ACTION_DONE = "com.callmony.action.REMINDER_DONE"
         const val ACTION_SNOOZE = "com.callmony.action.REMINDER_SNOOZE"
 
-        fun pending(ctx: Context, id: String, action: String): PendingIntent =
+        fun pending(
+            ctx: Context, id: String, action: String,
+            kindLabel: String = "", doneLabel: String = "", snoozeLabel: String = "",
+        ): PendingIntent =
             PendingIntent.getBroadcast(
                 ctx,
                 (id + action).hashCode(),
                 Intent(ctx, NotificationActionReceiver::class.java)
                     .setAction(action)
-                    .putExtra("id", id),
+                    .putExtra("id", id)
+                    .putExtra("kindLabel", kindLabel)
+                    .putExtra("doneLabel", doneLabel)
+                    .putExtra("snoozeLabel", snoozeLabel),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
     }
+}
+
+/** Re-arm one reminder from a receiver while the app itself is not running.
+ *  The store is not loaded then, so the texts come from the alarm that fired. */
+private fun rearmHeadless(
+    r: com.callmony.model.Reminder, kindLabel: String, doneLabel: String, snoozeLabel: String,
+) {
+    Platform.notify.rearmAll(
+        AppStore.alarmsFor(r).map {
+            it.copy(
+                kindLabel = kindLabel.ifBlank { it.kindLabel },
+                doneLabel = doneLabel.ifBlank { it.doneLabel },
+                snoozeLabel = snoozeLabel.ifBlank { it.snoozeLabel },
+            )
+        }
+    )
 }

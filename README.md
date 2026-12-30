@@ -104,9 +104,18 @@ RN source in `react-native/src/`.
 
 ## Versioning
 
-**1.6.51 (versionCode 66)** — see `react-native/docs/CHANGELOG.md` for the
+**1.7.0 (versionCode 67)** — see `react-native/docs/CHANGELOG.md` for the
 feature history.
 
+- **1.7.0 (vc67)** — every feature checked end to end, and the UI redrawn.
+  Fixes: repeating reminders no longer end or skip when ticked, restore from
+  file works (the picker used to lose the file), merging contacts carries the
+  money, lists, notes and reminders across, "mark all paid" respects discount
+  and tax, thousands separators in typed amounts, calculator percent and minus
+  signs, PIN change flow, phone matching across number formats, balances that
+  agree on every screen. UI: white canvas, neutral greys, one accent, labelled
+  navigation, one filter row on Recents, new General, contact, list, settings,
+  notes, bank and speed-dial screens; Arabic mirrors right to left.
 - **1.6.51 ROLLBACK (vc66)** — the user asked to go back to v1.6.51
   ("forget about the ui shit, just go back v1.6.51"), so that is what
   shipped: the app source tree is byte-identical to the original v1.6.51

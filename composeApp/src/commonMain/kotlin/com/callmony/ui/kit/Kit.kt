@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -52,6 +53,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -518,6 +520,33 @@ fun Money(
     Text(text, fontSize = size.sp, fontWeight = weight, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
+/** One line that shrinks to fit instead of cutting a number off. */
+@Composable
+fun FitText(text: String, size: Int, color: Color, weight: FontWeight = FontWeight.Bold, minSize: Int = 13, modifier: Modifier = Modifier) {
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+        val max = constraints.maxWidth
+        val fit = remember(text, size, max) {
+            var s = size
+            while (s > minSize && measurer.measure(text, TextStyle(fontSize = s.sp, fontWeight = weight), maxLines = 1, softWrap = false).size.width > max) s--
+            s
+        }
+        Text(text, fontSize = fit.sp, fontWeight = weight, color = color, maxLines = 1, softWrap = false)
+    }
+}
+
+/** The headline amount of a screen; hidden with the rest of the balances. */
+@Composable
+fun BigMoney(value: Double, size: Int = F.hero, signed: Boolean = false, colorize: Boolean = false, currency: String? = null, modifier: Modifier = Modifier) {
+    val C = C()
+    if (AppStore.state.settings.hideBalances) {
+        Text("•••", fontSize = size.sp, fontWeight = FontWeight.Bold, color = C.faint, modifier = modifier)
+        return
+    }
+    val color = if (!colorize || abs(value) < 0.005) C.ink else if (value > 0) C.green else C.red
+    FitText(money(value, currency ?: AppStore.state.settings.currency, signed), size, color, modifier = modifier)
+}
+
 /* ---------------- avatar ---------------- */
 
 @Composable
@@ -564,12 +593,26 @@ fun parseHexColor(hex: String): Color {
 
 /* ---------------- buttons / chips / cards ---------------- */
 
+/** Number pads read 1-2-3 in every language, right-to-left ones included. */
+@Composable
+fun LtrOnly(content: @Composable () -> Unit) {
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr,
+        content = content,
+    )
+}
+
+/** Icons that point along the reading direction. */
+private val DIRECTIONAL_ICONS = setOf("arrow-left", "arrow-right", "chevron-left", "chevron-right", "send")
+
 @Composable
 fun MdiIcon(name: String, size: Int, color: Color, modifier: Modifier = Modifier) {
+    val flip = name in DIRECTIONAL_ICONS &&
+        androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     androidx.compose.foundation.Image(
         imageVector = MdiIcons[name],
         contentDescription = name,
-        modifier = modifier.size(size.dp),
+        modifier = modifier.size(size.dp).then(if (flip) Modifier.graphicsLayer { scaleX = -1f } else Modifier),
         colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(color),
     )
 }
@@ -592,11 +635,13 @@ fun Btn(
         "danger" -> C.red
         "secondary" -> C.card
         "soft" -> C.brandSoft
+        "dangerSoft" -> C.red.copy(alpha = 0.10f)
         else -> Color.Transparent
     }
     val fg = when (variant) {
         "primary", "danger" -> C.onBrand
         "soft" -> C.brand
+        "dangerSoft" -> C.red
         "secondary" -> C.ink
         else -> C.sub
     }
@@ -611,9 +656,9 @@ fun Btn(
             .background(bg)
             .clickable(enabled = !off) { onPress() }
             // v1.6.17 — compact buttons (user request): less air, same tap target comfort
-            .padding(horizontal = if (small) 12.dp else 16.dp, vertical = if (small) 6.dp else 10.dp)
-            .heightIn(min = if (small) 34.dp else 44.dp),
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
+            .heightIn(min = if (small) 38.dp else 48.dp)
+            .padding(horizontal = if (small) 10.dp else 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (loading) {
@@ -671,54 +716,39 @@ fun Chip(
 ) {
     val C = C()
     val shape = RoundedCornerShape(999.dp)
-    val bg = if (active) (tint ?: C.brand) else C.chip
+    // selection is ink, actions are brand: a row of filters never competes
+    // with the button beside it
+    val bg = if (active) C.ink else C.chip
     val body: @Composable () -> Unit = {
         Row(
             Modifier
-                .then(if (!iconOnly) Modifier.border(1.dp, if (active) (tint ?: C.brand) else C.line, shape) else Modifier)
                 .background(bg, shape)
                 .padding(
-                    horizontal = when { iconOnly -> 6.dp; compact -> 9.dp; else -> 13.dp },
-                    vertical = when { iconOnly -> 4.dp; compact -> 4.dp; else -> 7.dp },
+                    horizontal = when { iconOnly -> 9.dp; compact -> 12.dp; else -> 14.dp },
                 )
-                .heightIn(min = if (compact) 28.dp else 36.dp),
+                .heightIn(min = if (compact) 32.dp else 36.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp),
         ) {
             if (icon != null) {
-                MdiIcon(icon, when { iconOnly -> 15; compact -> 13; else -> 15 }, if (active) C.onBrand else if (danger) C.red else (tint ?: C.sub))
+                MdiIcon(icon, when { iconOnly -> 15; compact -> 13; else -> 15 }, if (active) C.canvas else if (danger) C.red else C.sub)
             }
             if (!iconOnly) {
                 Text(
                     label,
-                    fontSize = if (compact) 12.sp else 14.sp,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                    color = if (active) C.onBrand else if (danger) C.red else (tint ?: C.ink),
+                    fontSize = if (compact) 13.sp else 14.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (active) C.canvas else if (danger) C.red else C.ink,
                     maxLines = 1,
                 )
             }
             if (count != null && count > 0) {
-                Box(
-                    Modifier
-                        .widthIn(min = if (compact || iconOnly) 16.dp else 20.dp)
-                        .height(if (compact || iconOnly) 16.dp else 20.dp)
-                        .clip(CircleShape)
-                        .background(if (active) C.onBrand else if (danger) C.red else C.brand),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        if (count > 9) "9+" else "$count",
-                        fontSize = if (compact || iconOnly) 11.sp else 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (active) (tint ?: C.brand) else Color.White,
-                        textAlign = TextAlign.Center,
-                    )
-                }
+                Text("$count", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (active) C.canvas else C.sub, maxLines = 1)
             }
         }
     }
     if (onPress != null) {
-        Box(Modifier.clickable { onPress() }) { body() }
+        Box(Modifier.clip(shape).clickable { onPress() }) { body() }
     } else body()
 }
 
@@ -804,7 +834,7 @@ fun EmptyState(
                     .background(C.brandSoft),
                 contentAlignment = Alignment.Center,
             ) { MdiIcon(icon, 30, C.brand) }
-            Text(title, fontSize = F.body.sp, fontWeight = FontWeight.Bold, color = C.ink, modifier = Modifier.padding(top = 12.dp))
+            Text(title, fontSize = F.body.sp, fontWeight = FontWeight.Bold, color = C.ink, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp))
             if (!hint.isNullOrEmpty()) {
                 Text(hint, fontSize = F.small.sp, color = C.sub, modifier = Modifier.padding(top = 4.dp), textAlign = TextAlign.Center, lineHeight = 20.sp)
             }
@@ -833,12 +863,15 @@ fun Segmented(
     value: String,
     iconOf: ((String) -> String)? = null,
     tintOf: ((String) -> Color?)? = null,
+    /** Side inset that scrolls with the chips (edge-to-edge rows). */
+    inset: Dp = 0.dp,
     onChange: (String) -> Unit,
 ) {
     Row(
         Modifier
-            .padding(top = 5.dp, bottom = 5.dp)
-            .horizontalScrollCompat(),
+            .fillMaxWidth()
+            .horizontalScrollCompat()
+            .padding(horizontal = inset, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -897,6 +930,7 @@ fun Field(
     right: @Composable (() -> Unit)? = null,
     autoFocus: Boolean = false,
     onSubmit: (() -> Unit)? = null,
+    minLines: Int = 1,
     modifier: Modifier = Modifier,
 ) {
     val C = C()
@@ -929,7 +963,7 @@ fun Field(
                 textStyle = TextStyle(fontSize = F.body.sp, color = C.ink),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = when (keyboardType) {
-                        "numeric" -> KeyboardType.Number
+                        "numeric", "number-pad" -> KeyboardType.Number
                         "phone-pad" -> KeyboardType.Phone
                         "email-address" -> KeyboardType.Email
                         "decimal-pad" -> KeyboardType.Decimal
@@ -937,17 +971,21 @@ fun Field(
                     },
                 ),
                 singleLine = !multiline,
+                minLines = minLines,
+                keyboardActions = if (onSubmit != null) KeyboardActions(onAny = { onSubmit() }) else KeyboardActions.Default,
                 cursorBrush = SolidColor(C.brand),
                 modifier = Modifier
                     .weight(1f)
                     .padding(vertical = if (multiline) 10.dp else 0.dp),
                 decorationBox = { inner ->
-                    if (value.isEmpty() && !placeholder.isNullOrEmpty()) {
-                        Row {
-                            Text(placeholder, fontSize = F.body.sp, color = C.faint)
+                    // inner() must always be composed: leaving it out while the
+                    // field is empty took the caret and long-press Paste with it
+                    Box(contentAlignment = if (multiline) Alignment.TopStart else Alignment.CenterStart) {
+                        if (value.isEmpty() && !placeholder.isNullOrEmpty()) {
+                            Text(placeholder, fontSize = F.body.sp, color = C.faint, maxLines = if (multiline) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
                         }
-                        Box {}
-                    } else inner()
+                        inner()
+                    }
                 },
             )
             right?.invoke()
@@ -991,7 +1029,7 @@ fun PickerField(
                 .border(1.dp, C.line, RoundedCornerShape(14.dp))
                 .background(C.inputBg, RoundedCornerShape(14.dp))
                 .clickable { onPress() }
-                .padding(horizontal = 14.dp)
+                .padding(horizontal = 12.dp)
                 .heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -999,14 +1037,13 @@ fun PickerField(
             if (icon != null) MdiIcon(icon, 17, C.brand)
             Text(
                 value,
-                fontSize = F.body.sp,
+                fontSize = 15.sp,
                 color = C.ink,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            MdiIcon("chevron-down", 18, C.faint)
         }
     }
 }
@@ -1043,6 +1080,109 @@ fun Pill(
 fun Spinner(size: Int = 22) {
     val C = C()
     CircularProgressIndicator(modifier = Modifier.size(size.dp), strokeWidth = 2.dp, color = C.brand)
+}
+
+/* ---------------- shared rows ---------------- */
+
+/** One line of an action sheet: icon, label, optional hint. */
+@Composable
+fun MenuRow(icon: String, label: String, hint: String? = null, danger: Boolean = false, onPress: () -> Unit) {
+    val C = C()
+    val tone = if (danger) C.red else C.ink
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onPress() }
+            .padding(horizontal = 8.dp)
+            .heightIn(min = 52.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        MdiIcon(icon, 22, if (danger) C.red else C.sub)
+        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+            Text(label, fontSize = F.body.sp, fontWeight = FontWeight.Medium, color = tone)
+            if (!hint.isNullOrEmpty()) Text(hint, fontSize = F.tiny.sp, color = C.sub)
+        }
+    }
+}
+
+@Composable
+fun Toggle(checked: Boolean, onChange: (Boolean) -> Unit) {
+    val C = C()
+    Box(
+        Modifier
+            .size(46.dp, 28.dp)
+            .clip(CircleShape)
+            .background(if (checked) C.brand else C.track)
+            .clickable { onChange(!checked) },
+        contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+    ) {
+        Box(Modifier.padding(horizontal = 3.dp).size(22.dp).clip(CircleShape).background(Color.White))
+    }
+}
+
+/** The whole line toggles, not just the little switch. */
+@Composable
+fun ToggleRow(label: String, checked: Boolean, hint: String? = null, onChange: (Boolean) -> Unit) {
+    val C = C()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onChange(!checked) }
+            .heightIn(min = 48.dp)
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, fontSize = F.small.sp, fontWeight = FontWeight.Medium, color = C.ink)
+            if (!hint.isNullOrEmpty()) Text(hint, fontSize = F.tiny.sp, color = C.sub)
+        }
+        Toggle(checked, onChange)
+    }
+}
+
+/** Settings line: icon, label, current value, chevron. */
+@Composable
+fun SettingRow(icon: String, label: String, value: String? = null, hint: String? = null, danger: Boolean = false, onPress: () -> Unit) {
+    val C = C()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onPress() }
+            .heightIn(min = 54.dp)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        MdiIcon(icon, 22, if (danger) C.red else C.sub)
+        Column(Modifier.weight(1f)) {
+            Text(label, fontSize = F.body.sp, color = if (danger) C.red else C.ink)
+            if (!hint.isNullOrEmpty()) Text(hint, fontSize = F.tiny.sp, color = C.sub)
+        }
+        if (value != null) Text(value, fontSize = F.small.sp, color = C.sub, maxLines = 1)
+        if (!danger) MdiIcon("chevron-right", 20, C.faint)
+    }
+}
+
+/** Small heading above a group of rows or a set of chips. */
+@Composable
+fun GroupTitle(text: String, modifier: Modifier = Modifier) {
+    Text(text, fontSize = F.tiny.sp, fontWeight = FontWeight.SemiBold, color = C().sub, modifier = modifier.padding(top = 16.dp, bottom = 6.dp))
+}
+
+/** Opens the native date picker on [current] ("YYYY-MM-DD") and returns the
+ *  same shape. */
+fun pickIsoDate(current: String?, onPick: (String) -> Unit) {
+    val p = current?.split("-")?.mapNotNull { it.toIntOrNull() }
+    val start = if (p?.size == 3) com.callmony.lib.KmpDate(p[0], p[1] - 1, p[2], 12, 0, 0).time() else com.callmony.lib.now()
+    com.callmony.platform.NativeDateTime.pickDate(epochMillis = start, onPick = { epoch ->
+        val d = com.callmony.lib.dateOf(epoch)
+        onPick("${d.year}-${(d.month0 + 1).toString().padStart(2, '0')}-${d.day.toString().padStart(2, '0')}")
+    })
 }
 
 /** helper — contact name fallback */

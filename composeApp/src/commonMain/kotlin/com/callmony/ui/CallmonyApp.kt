@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -70,6 +72,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import com.callmony.ui.kit.AppBackHandler
 import com.callmony.ui.kit.C
 import com.callmony.ui.kit.ConfirmHost
+import com.callmony.ui.kit.IconBtn
 import com.callmony.ui.kit.MdiIcon
 import com.callmony.ui.kit.PressIndication
 import com.callmony.ui.kit.RootFab
@@ -119,6 +122,10 @@ fun CallmonyApp() {
     // explicitly stay perfectly quiet.
     androidx.compose.runtime.CompositionLocalProvider(
         androidx.compose.foundation.LocalIndication provides PressIndication,
+        // the whole app mirrors for Arabic, whatever the phone's own language
+        androidx.compose.ui.platform.LocalLayoutDirection provides
+            if (com.callmony.i18n.isRTL(com.callmony.i18n.currentLang().code)) androidx.compose.ui.unit.LayoutDirection.Rtl
+            else androidx.compose.ui.unit.LayoutDirection.Ltr,
     ) { CallmonyAppContent() }
 }
 
@@ -154,7 +161,7 @@ private fun CallmonyAppContent() {
        (previously back ALWAYS exited the app, even with a sheet open) */
     val canGoBack = UiStore.overlayStack.isNotEmpty() || UiStore.keypadOpen ||
         UiStore.moreOpen || UiStore.tab != "recents"
-    AppBackHandler(enabled = canGoBack) {
+    AppBackHandler(enabled = canGoBack && !UiStore.locked) {
         when {
             UiStore.overlayStack.isNotEmpty() -> UiStore.pop()
             UiStore.keypadOpen -> UiStore.keypadOpen = false
@@ -256,12 +263,15 @@ private fun CallmonyAppContent() {
             AppStore.state.reminders.forEach { r ->
                 if (r.deletedAt == null && !r.done) {
                     val effective = r.snoozedUntil ?: r.dueAt
-                    val lead = r.leadMinutes.minOrNull() ?: 0
+                    // several early alerts can be on: take the one due now
+                    val lead = r.leadMinutes.firstOrNull { l ->
+                        l > 0 && !r.firedLeads.contains(l) &&
+                            effective - l * 60000L <= nowMs && effective - l * 60000L > nowMs - 45_000
+                    } ?: 0
                     val key = "${r.id}@$effective"
                     val justDue = effective <= nowMs && effective > nowMs - 45_000 && !shown.contains(key)
                     val leadAt = effective - lead * 60000L
-                    val leadDue = lead > 0 && !r.firedLeads.contains(lead) &&
-                        leadAt <= nowMs && leadAt > nowMs - 45_000
+                    val leadDue = lead > 0 && leadAt <= nowMs && r.snoozedUntil == null
                     if (justDue || leadDue) {
                         shown.add(key)
                         AppStore.markReminderFired(r.id, if (leadDue && !justDue) lead else null)
@@ -358,7 +368,8 @@ private fun CallmonyAppContent() {
             },
     ) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            Header()
+            // an open page carries its own title bar; two stacked ones ate 100dp
+            if (UiStore.overlayStack.isEmpty()) Header()
             // v1.6.26 — THE BOTTOM NAV IS ALWAYS VISIBLE (user report: "the
             // bottom navigation should be there always in any places but it
             // should not be any component overlapped or covered by it").
@@ -404,14 +415,13 @@ private fun CallmonyAppContent() {
                     MoreSheet()
                 }
 
-                // alarm dialog
-                if (UiStore.alarmQueue.isNotEmpty()) AlarmDialog()
-
                 // global toaster + confirm + v1.6.18 host sheets — pinned to
                 // the CONTENT area bottom (just above the nav), never under it
-                Toaster()
+                com.callmony.ui.components.SheetPortalHost()
+                if (UiStore.alarmQueue.isNotEmpty()) AlarmDialog()
+                // a question asked FROM a sheet belongs above that sheet
                 ConfirmHost()
-                com.callmony.ui.kit.HostSheetsHost()
+                Toaster()
             }
             BottomNav()
         }
@@ -428,7 +438,10 @@ private fun CallmonyAppContent() {
         // onboarding stays full-screen — it is a blocking first-run wizard
         if (!AppStore.state.settings.onboarded) {
             BootTrace.mark("ui.onboarding")
-            Box(Modifier.fillMaxSize().background(C.canvas)) { OnboardingSheet() }
+            Box(Modifier.fillMaxSize().background(C.canvas)) {
+                // it covers the shell's sheet host, so its own pickers open in place
+                androidx.compose.runtime.CompositionLocalProvider(com.callmony.ui.components.LocalInSheetHost provides true) { OnboardingSheet() }
+            }
         }
     }
 
@@ -532,150 +545,121 @@ private fun SplashExitFade(logoBmp: ImageBitmap?) {
 private fun Header() {
     val C = C()
     val tab = UiStore.tab
-    val primary = tab == "recents" || tab == "general"
-    Box {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (primary) {
-                // logo tile + wordmark + tagline + search (v1.6.13: the REAL
-                // logo everywhere the old icon tile used to be)
-                LogoTile(38, corner = 12)
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("call", fontSize = F.body.sp, fontWeight = FontWeight.ExtraBold, color = C.ink)
-                        Text("mony", fontSize = F.body.sp, fontWeight = FontWeight.ExtraBold, color = C.brand)
+    Row(
+        Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (tab == "recents") {
+            LogoTile(32, corner = 9)
+            Box(Modifier.weight(1f)) {
+                com.callmony.ui.kit.LtrOnly {
+                    Row {
+                        Text("call", fontSize = F.title.sp, fontWeight = FontWeight.Bold, color = C.ink)
+                        Text("mony", fontSize = F.title.sp, fontWeight = FontWeight.Bold, color = C.brand)
                     }
-                    Text(t("hdr.tagline"), fontSize = F.tiny.sp, color = C.faint)
                 }
-                // v1.6.18 — the search entry is a SOLID brand pill now (was a
-                // 40 dp ghost-grey magnify that vanished against the wordmark —
-                // “make the search icon more visible and dominant”).
-                Box(
-                    Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(C.brand)
-                        .border(1.dp, C.brand, RoundedCornerShape(20.dp))
-                        .clickable { UiStore.open(Overlay.Search()) },
-                    contentAlignment = Alignment.Center,
-                ) { MdiIcon("magnify", 24, Color.White) }
-            } else {
-                // secondary: back + title
-                Box(
-                    Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable { UiStore.setTab("recents") },
-                    contentAlignment = Alignment.Center,
-                ) { MdiIcon("arrow-left", 22, C.sub) }
-                Text(
-                    when (tab) {
-                        "reminders" -> t("tab.reminders")
-                        "trash" -> t("hdr.trash")
-                        else -> t("hdr.recents")
-                    },
-                    fontSize = F.h2.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = C.ink,
-                )
             }
+        } else {
+            Text(
+                when (tab) {
+                    "reminders" -> t("tab.reminders")
+                    "trash" -> t("hdr.trash")
+                    else -> t("nav.general")
+                },
+                fontSize = F.title.sp, fontWeight = FontWeight.Bold, color = C.ink, modifier = Modifier.weight(1f),
+            )
         }
-        // hairline
-        Box(Modifier.fillMaxWidth().height(1.dp).background(C.line).align(Alignment.BottomCenter))
+        IconBtn("magnify", { UiStore.open(Overlay.Search()) }, size = 48, color = C.ink)
     }
 }
 
 /* ---------------- BottomNav ---------------- */
 
+/** 71dp in all (hairline 1 + bar 64 + 6): the calculator's number pad covers
+ *  exactly this band, so its height is fixed. */
 @Composable
 private fun BottomNav() {
     val C = C()
     val overdueCount = AppStore.state.reminders.count { it.deletedAt == null && !it.done && dueStatus(it.snoozedUntil ?: it.dueAt) == "overdue" }
+    val calcOpen = UiStore.overlayStack.any { it is Overlay.Calculator }
+    // exactly one item is lit: whatever is on top
+    val lit = when {
+        UiStore.moreOpen -> "more"
+        UiStore.keypadOpen -> "keypad"
+        calcOpen -> "calculator"
+        UiStore.tab == "reminders" || UiStore.tab == "trash" -> "more"
+        else -> UiStore.tab
+    }
     Column {
         Box(Modifier.fillMaxWidth().height(1.dp).background(C.line))
         Row(
-            Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(bottom = 6.dp)
-                .height(64.dp),
+            Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 6.dp).height(64.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // v1.6.15 (user request): the KEYPAD sits in the MIDDLE slot of
-            // the five-tile bar: Recents · Calculator · Keypad · General · More
-            // v1.6.33 — tapping Recents (even while already on it) resets the
-            // Recents view — owe tab, direction filter and scroll all snap
-            // back to the nothing-clicked state (user report: "if the recent
-            // btn at the bottom navigation is clicked it should go back to
-            // the recent as the tabs was not clicked").
-            NavSlot("recents", "history", "Recents", Modifier.weight(1f)) {
+            NavSlot("history", t("nav.recents"), lit == "recents", Modifier.weight(1f)) {
+                UiStore.closeAll()
+                UiStore.setTab("recents")
                 UiStore.recentsResetTick++
             }
-            NavSlot("calculator", "calculator-variant", "Calculator", Modifier.weight(1f)) {
-                // RN parity: tap toggles the calculator sheet over the current tab
-                val calcOpen = UiStore.overlayStack.any { it is Overlay.Calculator }
-                if (calcOpen) UiStore.closeType("Calculator")
-                else UiStore.open(Overlay.Calculator())
+            NavSlot("calculator-variant", t("nav.calculator"), lit == "calculator", Modifier.weight(1f)) {
+                UiStore.closeAll()
+                if (!calcOpen) UiStore.open(Overlay.Calculator())
             }
-            // keypad — the floating dialer button (middle of the bar)
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                val active = UiStore.keypadOpen
+                val open = UiStore.keypadOpen
                 Box(
                     Modifier
-                        .size(52.dp, 40.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (active) C.card else C.brand)
-                        .border(1.5.dp, C.brand, RoundedCornerShape(14.dp))
+                        .size(56.dp, 44.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (open) C.brandSoft else C.brand)
                         .clickable {
-                            // RN parity: tap while open closes; otherwise the
-                            // dialer opens ON TOP of the Recents tab
                             UiStore.closeAll()
-                            if (!active) {
+                            if (!open) {
                                 UiStore.setTab("recents")
                                 UiStore.keypadOpen = true
                             }
                         },
                     contentAlignment = Alignment.Center,
-                ) { MdiIcon("dialpad", 22, if (active) C.brand else Color.White) }
+                ) { MdiIcon("dialpad", 24, if (open) C.brand else C.onBrand) }
             }
-            NavSlot("general", "wallet-outline", "General", Modifier.weight(1f))
-            // More
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                Box(
-                    Modifier
-                        .size(48.dp, 34.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (UiStore.moreOpen) C.brandSoft else Color.Transparent)
-                        .clickable { UiStore.moreOpen = !UiStore.moreOpen },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    MdiIcon("dots-horizontal-circle-outline", 24, if (UiStore.moreOpen) C.brand else C.sub)
-                    if (overdueCount > 0) {
-                        Box(
-                            Modifier
-                                .align(Alignment.TopEnd)
-                                .size(16.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(C.red),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                if (overdueCount > 9) "9+" else "$overdueCount",
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                            )
-                        }
-                    }
-                }
+            NavSlot("wallet-outline", t("nav.general"), lit == "general", Modifier.weight(1f)) {
+                UiStore.closeAll()
+                UiStore.setTab("general")
+            }
+            NavSlot("dots-horizontal-circle-outline", t("nav.more"), lit == "more", Modifier.weight(1f), badge = overdueCount) {
+                UiStore.moreOpen = !UiStore.moreOpen
             }
         }
+    }
+}
+
+@Composable
+private fun NavSlot(icon: String, label: String, active: Boolean, modifier: Modifier = Modifier, badge: Int = 0, onClick: () -> Unit) {
+    val C = C()
+    Column(
+        modifier.height(64.dp).clip(RoundedCornerShape(16.dp)).clickable { onClick() }.padding(horizontal = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box {
+            MdiIcon(icon, 24, if (active) C.brand else C.sub)
+            if (badge > 0) CountBadge(badge, Modifier.align(Alignment.TopEnd).offset(x = 8.dp, y = (-4).dp))
+        }
+        com.callmony.ui.kit.FitText(
+            label, 12, if (active) C.brand else C.sub, if (active) FontWeight.SemiBold else FontWeight.Medium,
+            minSize = 9, modifier = Modifier.padding(top = 3.dp),
+        )
+    }
+}
+
+@Composable
+private fun CountBadge(n: Int, modifier: Modifier = Modifier) {
+    Box(
+        modifier.defaultMinSize(minWidth = 17.dp).height(17.dp).clip(RoundedCornerShape(9.dp)).background(C().red).padding(horizontal = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(if (n > 9) "9+" else "$n", fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold, color = if (C().mode == "dark") C().canvas else Color.White)
     }
 }
 
@@ -716,137 +700,50 @@ fun LogoTile(sizeDp: Int, corner: Int = sizeDp / 3) {
     }
 }
 
-@Composable
-private fun NavSlot(tab: String, icon: String, label: String, modifier: Modifier = Modifier, onClick: () -> Unit = {}) {
-    val C = C()
-    val active = UiStore.tab == tab
-    Box(modifier.height(64.dp), contentAlignment = Alignment.Center) {
-        Box(
-            Modifier
-                .size(48.dp, 34.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(if (active) C.brandSoft else Color.Transparent)
-                .clickable {
-                    // v1.6.14 FIX: the nav tiles never switched tabs — tapping
-                    // General (the wallet/ledger page) or Recents did nothing.
-                    // RN parity: closeAll() first, then setTab for real tabs.
-                    UiStore.closeAll()
-                    if (tab != "calculator") UiStore.setTab(tab)
-                    onClick()
-                },
-            contentAlignment = Alignment.Center,
-        ) { MdiIcon(icon, 24, if (active) C.brand else C.sub) }
-    }
-}
-
 /* ---------------- More sheet ---------------- */
 
 @Composable
 fun MoreSheet() {
-    val C = C()
-    val lang = currentLang()
-    var langSheet by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    var themeSheet by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val settings = AppStore.state.settings
+    var langSheet by remember { mutableStateOf(false) }
+    var themeSheet by remember { mutableStateOf(false) }
     val overdue = AppStore.state.reminders.count { it.deletedAt == null && !it.done && dueStatus(it.snoozedUntil ?: it.dueAt) == "overdue" }
-    BottomSheet(onClose = { UiStore.moreOpen = false }) {
+    BottomSheet(title = t("nav.more"), onClose = { UiStore.moreOpen = false }) {
         Column {
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                MoreTile("translate", lang.native, Modifier.weight(1f)) {
-                    langSheet = true
-                }
-                MoreTile(
-                    when (AppStore.state.settings.theme) { "light" -> "weather-sunny"; "dark" -> "weather-night"; else -> "theme-light-dark" },
-                    t("st.theme"), Modifier.weight(1f),
-                ) { themeSheet = true }
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                MoreTile("bell-outline", t("tab.reminders"), Modifier.weight(1f), badge = overdue) {
-                    UiStore.setTab("reminders")
-                }
-                MoreTile("account-multiple-plus-outline", t("spd.mergeDuplicates"), Modifier.weight(1f)) {
-                    UiStore.open(Overlay.Merge)
-                }
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                MoreTile("view-grid-outline", t("kp.speedDial"), Modifier.weight(1f)) { UiStore.open(Overlay.SpeedDial) }
-                MoreTile("trash-can-outline", t("hdr.trash"), Modifier.weight(1f)) { UiStore.setTab("trash") }
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                MoreTile("cog-outline", t("hdr.settings"), Modifier.weight(1f)) { UiStore.open(Overlay.SettingsSheet) }
-                MoreTile("information-outline", t("st.aboutApp"), Modifier.weight(1f)) { UiStore.open(Overlay.About) }
-            }
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0x1f1d9a6b))
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        MdiIcon("cloud-off-outline", 14, C.green)
-                        Text(t("misc.offlineReady"), fontSize = F.tiny.sp, color = C.green, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
+            MoreRow("bell-outline", t("tab.reminders"), badge = overdue) { UiStore.setTab("reminders") }
+            MoreRow("view-grid-outline", t("kp.speedDial")) { UiStore.open(Overlay.SpeedDial) }
+            MoreRow("account-multiple-plus-outline", t("spd.mergeDuplicates")) { UiStore.open(Overlay.Merge) }
+            MoreRow("trash-can-outline", t("hdr.trash")) { UiStore.setTab("trash") }
+            Box(Modifier.padding(vertical = 6.dp).fillMaxWidth().height(1.dp).background(C().line))
+            MoreRow("translate", t("st.language"), currentLang().native) { langSheet = true }
+            MoreRow(
+                when (settings.theme) { "light" -> "weather-sunny"; "dark" -> "weather-night"; else -> "theme-light-dark" },
+                t("st.theme"), t("st.${settings.theme}"),
+            ) { themeSheet = true }
+            MoreRow("cog-outline", t("hdr.settings")) { UiStore.open(Overlay.SettingsSheet) }
+            MoreRow("information-outline", t("st.aboutApp")) { UiStore.open(Overlay.About) }
         }
     }
-    if (langSheet) {
-        com.callmony.ui.components.LanguageSheet { langSheet = false }
-    }
-    if (themeSheet) {
-        ThemeSheet { themeSheet = false }
-    }
+    if (langSheet) com.callmony.ui.components.LanguageSheet { langSheet = false }
+    if (themeSheet) com.callmony.ui.components.PickSheet(
+        t("st.theme"),
+        listOf("light", "dark", "auto").map { com.callmony.ui.components.PickOption(it, t("st.$it")) },
+        settings.theme, { themeSheet = false },
+    ) { v -> AppStore.updateSettings { it.copy(theme = v) } }
 }
 
 @Composable
-private fun MoreTile(icon: String, label: String, modifier: Modifier = Modifier, badge: Int = 0, onPress: () -> Unit) {
+private fun MoreRow(icon: String, label: String, value: String? = null, badge: Int = 0, onPress: () -> Unit) {
     val C = C()
-    Column(
-        modifier
-            .height(84.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(C.card)
-            .border(1.dp, C.line, RoundedCornerShape(18.dp))
-            .clickable { onPress() },
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onPress() }.height(52.dp).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            MdiIcon(icon, 24, C.brand)
-            if (badge > 0) {
-                Box(
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .size(15.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(C.red),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(if (badge > 9) "9+" else "$badge", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                }
-            }
-        }
-        Text(
-            label,
-            fontSize = F.tiny.sp,
-            color = C.sub,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            modifier = Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp),
-        )
+        MdiIcon(icon, 22, C.sub)
+        Text(label, fontSize = F.body.sp, fontWeight = FontWeight.Medium, color = C.ink, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (badge > 0) CountBadge(badge)
+        if (value != null) Text(value, fontSize = F.small.sp, color = C.sub, maxLines = 1)
     }
 }
 
@@ -873,7 +770,16 @@ private fun OverlayHost() {
             keyboard?.hide()
         }
     }
-    UiStore.overlayStack.lastOrNull()?.let { overlay ->
+    // a page that gets another page on top of it (contact, then an entry) comes
+    // back where it was left: same tab, same scroll position
+    val holder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    val keys = UiStore.overlayStack.mapIndexed { i, o -> "$i:$o" }
+    val seen = remember { mutableSetOf<String>() }
+    LaunchedEffect(keys) {
+        (seen - keys.toSet()).forEach { holder.removeState(it); seen.remove(it) }
+        seen.addAll(keys)
+    }
+    UiStore.overlayStack.lastOrNull()?.let { overlay -> holder.SaveableStateProvider(keys.last()) {
         Box(Modifier.fillMaxSize().background(com.callmony.ui.kit.C().canvas)) {
             when (overlay) {
                 is Overlay.Contact -> ContactDetailOverlay(overlay.recordID, overlay.initialSeg)
@@ -894,39 +800,7 @@ private fun OverlayHost() {
                 is Overlay.About -> AboutOverlay()
             }
         }
-    }
-}
-
-@Composable
-private fun ThemeSheet(onClose: () -> Unit) {
-    val C = C()
-    BottomSheet(title = t("st.theme"), onClose = onClose) {
-        Column {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
-                    "light" to t("st.light"),
-                    "dark" to t("st.dark"),
-                    "auto" to t("st.auto"),
-                ).forEach { (k, label) ->
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (AppStore.state.settings.theme == k) C.brandSoft else C.card)
-                            .border(1.dp, if (AppStore.state.settings.theme == k) C.brand else C.line, RoundedCornerShape(14.dp))
-                            .clickable {
-                                AppStore.updateSettings { it.copy(theme = k) }
-                                onClose()
-                            }
-                            .padding(vertical = 14.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(label, fontSize = F.body.sp, color = C.ink, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-    }
+    } }
 }
 
 /* v1.6.21 — plain mutable timestamp holder for the autolock idle tracker.

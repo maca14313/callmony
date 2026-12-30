@@ -4,6 +4,25 @@ All notable changes to callmony. Dates follow the git history; the APK for each 
 
 ---
 
+## v1.7.0 (versionCode 67): every feature checked and fixed, UI redrawn (2026-12-30)
+
+### Fixed
+- Reminders: ticking a repeating reminder moves it to its next date instead of ending or skipping it; missed repeats are re-armed; snooze and early alerts are kept.
+- Backup: restore from file works again (the picker activity used to be closed before the file arrived); restore can merge or replace, and never touches this phone's PIN.
+- Merging contacts moves entries, lists, notes, reminders, accounts, socials and speed dial to the kept contact.
+- Lists: ticking items and "mark all paid" respect discount, tax and extra charges.
+- Typed amounts accept thousands separators; the calculator handles unary minus, percent and continuing after an error.
+- PIN: change flow, mismatch restart, and a 30 second pause after five wrong tries.
+- Phone matching works across local and international formats; every screen computes balances the same way.
+- Favourite number, social links, birthday reminders, vCard/CSV export and shared statements corrected.
+
+### Changed
+- White canvas, neutral greys and one accent colour, in light and dark.
+- Navigation has labels; Recents has one filter row; General, contact, ledger, lists, reminders, notes, accounts, speed dial, settings and onboarding are redrawn.
+- Arabic mirrors the whole app right to left, with amounts and phone numbers in their proper order.
+
+---
+
 ## v1.6.51 ROLLBACK (versionCode 66) — "go back to v1.6.51, forget about the ui shit, just go back v1.6.51": the Light Glass redesign tree (v1.6.52 + v1.6.53 + v1.6.54) abandoned wholesale, the app returned to the ANR-report round exactly (2026-11-22)
 
 User request (verbatim log: `sandbox/chat-logs/2026-11-22-c-v1.6.51-rollback.md`): "go back to v1.6.51, forget about the ui shit, just go back v1.6.51, . ## cheeck the github and at the end commit to the github, even the .tar build file and i want Releases."

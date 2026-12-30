@@ -93,9 +93,9 @@ fun NoteEditOverlay(noteId: String?, ownerId: String) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (existing != null) {
                     Btn(
-                        label = t("act.delete"), variant = "danger",
+                        label = t("act.delete"), variant = "dangerSoft",
                         onPress = {
-                            Confirm.ask(t("nt.deleteTitle"), t("nt.deleteMsg"), t("act.delete"), danger = true) { ok ->
+                            Confirm.ask(t("nt.deleteTitle"), t("nt.deleteMsg", mapOf("title" to title.ifBlank { t("nt.untitled") })), t("act.delete"), danger = true) { ok ->
                                 if (ok) { AppStore.deleteNote(existing.id); Toasts.toastUndo(); pop() }
                             }
                         },
@@ -115,6 +115,7 @@ fun NoteEditOverlay(noteId: String?, ownerId: String) {
                                 tags = tags.split(",").map { it.trim().removePrefix("#") }.filter { it.isNotEmpty() },
                                 pinned = pinned,
                                 color = color,
+                                links = existing?.links ?: emptyList(),
                                 createdAt = existing?.createdAt ?: now(),
                                 updatedAt = now(),
                             )
@@ -130,22 +131,10 @@ fun NoteEditOverlay(noteId: String?, ownerId: String) {
     ) {
         Column {
             Field(label = t("nt.noteTitle"), value = title, onChangeText = { title = it })
-            Field(label = t("nt.noteBody"), value = body, onChangeText = { body = it }, placeholder = t("nt.writeAnything"), multiline = true)
+            Field(label = t("nt.noteBody"), value = body, onChangeText = { body = it }, placeholder = t("nt.writeAnything"), multiline = true, minLines = 7)
             Field(label = t("nt.noteTags"), value = tags, onChangeText = { tags = it }, placeholder = t("nt.tagsPlaceholder"))
-            // pinned switch
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(C.card)
-                    .clickable { pinned = !pinned }
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(t("nt.pinned"), fontSize = F.body.sp, color = C.ink, modifier = Modifier.weight(1f))
-                EditorsSwitch(checked = pinned, onChange = { pinned = it })
-            }
+            com.callmony.ui.kit.ToggleRow(t("nt.pinned"), pinned) { pinned = it }
+            Spacer(Modifier.height(10.dp))
             // color dots
             Text(t("nt.color"), fontSize = F.small.sp, color = C.sub, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -162,7 +151,7 @@ fun NoteEditOverlay(noteId: String?, ownerId: String) {
                         Modifier
                             .size(34.dp)
                             .clip(CircleShape)
-                            .background(parse(hex))
+                            .background(com.callmony.ui.sections.noteDot(hex))
                             .then(if (color == hex) Modifier.border(2.dp, C.brand, CircleShape) else Modifier)
                             .clickable { color = hex },
                     )
@@ -171,8 +160,6 @@ fun NoteEditOverlay(noteId: String?, ownerId: String) {
         }
     }
 }
-
-private fun parse(hex: String): Color = com.callmony.ui.kit.parseHexColor(hex)
 
 @Composable
 fun EditorsSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
@@ -219,8 +206,8 @@ fun ReminderEditOverlay(reminderId: String?, ownerId: String) {
     // "Oct 25, 2026") instead of yyyy-MM-dd, so parseDue() always failed on
     // existing reminders and Save refused to work. dateStr(dateOf()) keeps
     // the machine format the parser expects.
-    var dueDate by remember { mutableStateOf(existing?.let { dateStr(dateOf(it.snoozedUntil ?: it.dueAt)) } ?: todayStr()) }
-    var dueTime by remember { mutableStateOf(existing?.let { dateOf(it.snoozedUntil ?: it.dueAt) }?.let { "${it.hour.toString().padStart(2, '0')}:${it.minute.toString().padStart(2, '0')}" } ?: "09:00") }
+    var dueDate by remember { mutableStateOf(existing?.let { dateStr(dateOf(it.dueAt)) } ?: todayStr()) }
+    var dueTime by remember { mutableStateOf(existing?.let { dateOf(it.dueAt) }?.let { "${it.hour.toString().padStart(2, '0')}:${it.minute.toString().padStart(2, '0')}" } ?: "09:00") }
     var notifOn by remember { mutableStateOf<Boolean?>(null) }
 
     // v1.6.17 — live clock: a ticking "now" shown right beside the due
@@ -274,9 +261,9 @@ fun ReminderEditOverlay(reminderId: String?, ownerId: String) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (existing != null) {
                     Btn(
-                        label = t("act.delete"), variant = "danger",
+                        label = t("act.delete"), variant = "dangerSoft",
                         onPress = {
-                            Confirm.ask(t("rm.deleteReminder"), t("rm.deleteMsg"), t("act.delete"), danger = true) { ok ->
+                            Confirm.ask(t("rm.deleteReminder"), t("rm.deleteMsg", mapOf("title" to existing.title)), t("act.delete"), danger = true) { ok ->
                                 if (ok) { AppStore.deleteReminder(existing.id); Toasts.toastUndo(); pop() }
                             }
                         },
@@ -286,7 +273,8 @@ fun ReminderEditOverlay(reminderId: String?, ownerId: String) {
                 Btn(
                     label = t("act.save"), icon = "bell-outline",
                     onPress = {
-                        val at = parseDue()
+                        // untouched time: keep the exact moment (and with it a running snooze)
+                        val at = parseDue()?.let { p -> existing?.dueAt?.takeIf { it / 60_000L == p / 60_000L } ?: p }
                         if (at == null) {
                             Toasts.toast(t("rm.validDateTime"), "error")
                             return@Btn
@@ -305,6 +293,9 @@ fun ReminderEditOverlay(reminderId: String?, ownerId: String) {
                                 repeat = if (repeat.startsWith("custom:") && com.callmony.lib.parseCustomRepeat(repeat) == null) "none" else repeat,
                                 leadMinutes = leads,
                                 isAlarm = isAlarm,
+                                links = existing?.links ?: emptyList(),
+                                // a finished reminder given a new time is live again
+                                done = existing != null && existing.done && at == existing.dueAt,
                                 createdAt = existing?.createdAt ?: now(),
                                 updatedAt = now(),
                             )
@@ -333,7 +324,7 @@ fun ReminderEditOverlay(reminderId: String?, ownerId: String) {
     ) {
         Column {
             Field(label = t("rm.reminderTitle"), value = title, onChangeText = { title = it }, placeholder = t("rm.whatShouldRemind"))
-            Field(label = t("rm.reminderNotes"), value = notes, onChangeText = { notes = it }, multiline = true)
+            Field(label = t("rm.reminderNotes"), value = notes, onChangeText = { notes = it }, multiline = true, minLines = 2)
             // kind chips
             Text(t("rm.kindLabel"), fontSize = F.small.sp, color = C.sub, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 6.dp))
             Row(Modifier.padding(bottom = 12.dp)) {
@@ -550,37 +541,9 @@ fun ReminderEditOverlay(reminderId: String?, ownerId: String) {
                     modifier = Modifier.padding(bottom = 12.dp),
                 )
             }
-            // v1.6.18 — ALARM reminders: rings on the alarm stream (audible
-            // over silent / muted media) instead of the regular notification.
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (isAlarm) C.brand.copy(alpha = 0.08f) else C.chip)
-                    .clickable { isAlarm = !isAlarm }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                MdiIcon("alarm-check-outline", 20, if (isAlarm) C.brand else C.sub)
-                Column(Modifier.weight(1f)) {
-                    Text(t("rm.alarm"), fontSize = F.body.sp, color = C.ink, fontWeight = FontWeight.SemiBold)
-                    Text(t("rm.alarmHint"), fontSize = F.tiny.sp, color = C.sub)
-                }
-                Box(
-                    Modifier
-                        .size(22.dp)
-                        .clip(androidx.compose.foundation.shape.CircleShape)
-                        .background(if (isAlarm) C.brand else androidx.compose.ui.graphics.Color.Transparent)
-                        .border(1.5.dp, if (isAlarm) C.brand else C.line, androidx.compose.foundation.shape.CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (isAlarm) {
-                        Text("✓", color = C.onBrand, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
-                    }
-                }
-            }
+            // rings on the alarm stream instead of the regular notification
+            com.callmony.ui.kit.ToggleRow(t("rm.alarm"), isAlarm, t("rm.alarmHint")) { isAlarm = it }
+            Spacer(Modifier.height(10.dp))
             // lead-time pre-alerts
             Text(t("rm.alertEarly"), fontSize = F.small.sp, color = C.sub, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 6.dp))
             Row(Modifier.padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -618,9 +581,9 @@ fun BankEditOverlay(bankId: String?, ownerId: String) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (existing != null) {
                     Btn(
-                        label = t("act.delete"), variant = "danger",
+                        label = t("act.delete"), variant = "dangerSoft",
                         onPress = {
-                            Confirm.ask(t("bk.deleteTitle"), t("bk.deleteMsg"), t("act.delete"), danger = true) { ok ->
+                            Confirm.ask(t("bk.deleteTitle"), t("bk.deleteMsg", mapOf("name" to (existing.bankName ?: existing.label))), t("act.delete"), danger = true) { ok ->
                                 if (ok) { AppStore.deleteBank(existing.id); Toasts.toastUndo(); pop() }
                             }
                         },
@@ -642,7 +605,9 @@ fun BankEditOverlay(bankId: String?, ownerId: String) {
                                 bankName = bankName,
                                 accountNumber = accountNumber,
                                 holderName = holder.ifEmpty { null },
-                                balance = balance.replace(",", ".").toDoubleOrNull(),
+                                balance = com.callmony.lib.parseAmount(balance),
+                                iban = existing?.iban, swift = existing?.swift, branch = existing?.branch,
+                                notes = existing?.notes, currency = existing?.currency,
                                 createdAt = existing?.createdAt ?: now(),
                                 updatedAt = now(),
                             )

@@ -101,6 +101,8 @@ interface NotifyService {
     )
 
     fun cancel(id: String)
+    /** Take an already-shown notification down; the pending alarm stays. */
+    fun dismiss(id: String) {}
     /** re-arm everything the OS dropped (self-heal) */
     fun rearmAll(reminders: List<ReminderForAlarm>)
     fun vibrate(pattern: LongArray)
