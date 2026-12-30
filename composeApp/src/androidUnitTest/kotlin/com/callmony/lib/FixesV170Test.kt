@@ -102,6 +102,15 @@ class FixesV170Test {
         assertTrue(prettyPhone("0912345678").startsWith("\u2066+251"))
     }
 
+    @Test
+    fun datesFollowALanguageSwitchAtOnce() {
+        AppStore.state.settings = Settings(language = "ar")
+        val arabic = fd("2026-12-30")
+        AppStore.state.settings = Settings(language = "en")
+        assertEquals("Dec 30, 2026", fd("2026-12-30"))
+        assertFalse(arabic == fd("2026-12-30"))
+    }
+
     /* ---- calculator ---- */
 
     @Test

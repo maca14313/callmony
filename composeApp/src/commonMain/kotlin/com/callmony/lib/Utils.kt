@@ -135,6 +135,13 @@ object DateNames {
     var yesterday = "Yesterday"
 }
 
+/** Month names in the CURRENT language: a date drawn before any other text
+ *  after a language switch must not keep the previous language's month. */
+private fun monthNames(): List<String> {
+    com.callmony.i18n.syncDateNames()
+    return DateNames.months
+}
+
 fun setDateNames(months: List<String>, weekdays: List<String>, today: String, yesterday: String) {
     if (months.size == 12) DateNames.months = months
     if (weekdays.size == 7) DateNames.weekdays = weekdays
@@ -236,22 +243,22 @@ private fun parseYmd(s: String): KmpDate? {
 
 fun fd(date: String): String {
     val d = parseYmd(date) ?: return date
-    return "${DateNames.months[d.month0]} ${d.day}, ${d.year}"
+    return "${monthNames()[d.month0]} ${d.day}, ${d.year}"
 }
 
 fun fdShort(date: String): String {
     val d = parseYmd(date) ?: return date
-    return "${DateNames.months[d.month0]} ${d.day}"
+    return "${monthNames()[d.month0]} ${d.day}"
 }
 
 fun fdEpoch(epoch: Long): String {
     val d = dateOf(epoch)
-    return "${DateNames.months[d.month0]} ${d.day}, ${d.year}"
+    return "${monthNames()[d.month0]} ${d.day}, ${d.year}"
 }
 
 fun fdShortEpoch(epoch: Long): String {
     val d = dateOf(epoch)
-    return "${DateNames.months[d.month0]} ${d.day}"
+    return "${monthNames()[d.month0]} ${d.day}"
 }
 
 /** v1.6.17 — the app-wide clock format: the user picks 12 h (AM/PM) or
@@ -299,7 +306,7 @@ fun timeLeftStr(dueAt: Long, nowMs: Long = now()): String {
 /* v1.6.8 — the Recents day headers show ONLY "Mon D" (e.g. "Oct 24"). */
 fun dayGroup(epoch: Long): String {
     val d = dateOf(epoch)
-    return "${DateNames.months[d.month0]} ${d.day}"
+    return "${monthNames()[d.month0]} ${d.day}"
 }
 
 fun relTime(epoch: Long): String {

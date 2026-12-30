@@ -52,6 +52,8 @@ fun currentLang(): Language {
     return LANGUAGES.first { it.code == lang }
 }
 
+internal fun syncDateNames() = ensureDateNames(normalizeLang(AppStore.state.settings.language))
+
 private var dateNamesLang: String? = null
 
 private fun ensureDateNames(lang: String) {
