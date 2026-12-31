@@ -161,7 +161,7 @@ fun ListDetailOverlay(listId: String) {
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .border(1.dp, C.line, RoundedCornerShape(16.dp))
+                    .background(C.tile)
                     .then(if (isCalc) Modifier.clickable { totalsEdit = true } else Modifier)
                     .padding(16.dp),
             ) {

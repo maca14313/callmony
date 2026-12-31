@@ -4,51 +4,38 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import callmony.composeapp.generated.resources.Res
-import callmony.composeapp.generated.resources.calcfont_bold
-import callmony.composeapp.generated.resources.calcfont_medium
-import callmony.composeapp.generated.resources.calcfont_regular
-import callmony.composeapp.generated.resources.calcfont_semibold
+import callmony.composeapp.generated.resources.figtree_bold
+import callmony.composeapp.generated.resources.figtree_medium
+import callmony.composeapp.generated.resources.figtree_regular
+import callmony.composeapp.generated.resources.figtree_semibold
 import org.jetbrains.compose.resources.ExperimentalResourceApi
 import org.jetbrains.compose.resources.Font
 
-/* v1.6.50 — THE CALCULATION TYPEFACE (report #8: "use better font family
- * for the content that goes with calculation"): IBM Plex Sans (SIL Open
- * Font License, © 2019 IBM Corp.), instanced statically from the official
- * variable font at four weights — Regular / Medium / SemiBold / Bold —
- * and bundled once as compose resources so BOTH platforms share the exact
- * same cut. Plex was picked deliberately for calculation content: open,
- * slightly-humanist letterforms with tall, unambiguous digits (0 / O, 1 /
- * l never collide), uniform stroke contrast that stays legible at the
- * canvas's small sizes, and a mathematically even rhythm between words
- * and operators on the same line. Everything that "goes with a
- * calculation" renders in it — the canvas's active line, the locked
- * ledger lines, every total, the show-your-work steps, the canvas title,
- * the keypad's own glyphs and the ledger card's calculation preview.
- * Every other surface keeps the platform system font.
- *
- * The family is resolved ONCE per process and never throws: font
- * resources resolve lazily at first text layout (Android reads them from
- * the APK's composeResources assets — the exact path the bundled logo
- * uses), and any environment that cannot read them (a JVM harness without
- * the assets) falls back to the platform's default family instead of
- * failing the render. */
+/* The app's typeface: Figtree (SIL Open Font License, text in
+   composeResources/files/figtree-OFL.txt), four weights. It covers Latin,
+   digits and the maths signs; Ethiopic and Arabic letters fall back to the
+   phone's own fonts. Resolved once per process; an environment that cannot
+   read the bundled files falls back to the platform family. */
 
 private var cached: FontFamily? = null
 
-/** The calculation typeface (IBM Plex Sans, four weights). Falls back to
- *  the platform default family when the bundled resources cannot load. */
+/** The one font family used everywhere, the calculation canvas included. */
 @OptIn(ExperimentalResourceApi::class)
 @Composable
-fun calcFontFamily(): FontFamily {
+fun appFontFamily(): FontFamily {
     cached?.let { return it }
     val ff = runCatching {
         FontFamily(
-            Font(Res.font.calcfont_regular, FontWeight.Normal),
-            Font(Res.font.calcfont_medium, FontWeight.Medium),
-            Font(Res.font.calcfont_semibold, FontWeight.SemiBold),
-            Font(Res.font.calcfont_bold, FontWeight.Bold),
+            Font(Res.font.figtree_regular, FontWeight.Normal),
+            Font(Res.font.figtree_medium, FontWeight.Medium),
+            Font(Res.font.figtree_semibold, FontWeight.SemiBold),
+            Font(Res.font.figtree_bold, FontWeight.Bold),
         )
     }.getOrDefault(FontFamily.Default)
     cached = ff
     return ff
 }
+
+/** The calculation canvas shares the app font. */
+@Composable
+fun calcFontFamily(): FontFamily = appFontFamily()

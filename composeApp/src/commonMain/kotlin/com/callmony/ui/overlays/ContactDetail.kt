@@ -814,7 +814,7 @@ fun NumberPickerSheet(
                     .fillMaxWidth()
                     .padding(top = 4.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .border(1.dp, C.line, RoundedCornerShape(12.dp))
+                    .background(C.tile)
                     .clickable { onAddEdit() }
                     .padding(vertical = 10.dp),
                 horizontalArrangement = Arrangement.Center,
@@ -887,7 +887,7 @@ private fun ChooserAddRow(icon: String, label: String, onPress: () -> Unit) {
             .fillMaxWidth()
             .padding(top = 4.dp)
             .clip(RoundedCornerShape(12.dp))
-            .border(1.dp, C.line, RoundedCornerShape(12.dp))
+            .background(C.tile)
             .clickable { onPress() }
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

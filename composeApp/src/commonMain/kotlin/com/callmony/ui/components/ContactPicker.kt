@@ -120,7 +120,7 @@ fun ContactPicker(
                 value = query,
                 onValueChange = { query = it },
                 singleLine = true,
-                textStyle = TextStyle(fontSize = 16.sp, color = C.ink),
+                textStyle = TextStyle(fontSize = 16.sp, color = C.ink, fontFamily = com.callmony.ui.kit.appFontFamily()),
                 cursorBrush = SolidColor(C.brand),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                 modifier = Modifier.weight(1f),

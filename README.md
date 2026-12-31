@@ -104,9 +104,12 @@ RN source in `react-native/src/`.
 
 ## Versioning
 
-**1.7.0 (versionCode 67)** — see `react-native/docs/CHANGELOG.md` for the
+**1.7.1 (versionCode 68)** — see `react-native/docs/CHANGELOG.md` for the
 feature history.
 
+- **1.7.1 (vc68)** — borderless cards, buttons and fields (a soft fill instead
+  of an outline), a new keypad and calculator with round keys, and Figtree as
+  the one app font.
 - **1.7.0 (vc67)** — every feature checked end to end, and the UI redrawn.
   Fixes: repeating reminders no longer end or skip when ticked, restore from
   file works (the picker used to lose the file), merging contacts carries the

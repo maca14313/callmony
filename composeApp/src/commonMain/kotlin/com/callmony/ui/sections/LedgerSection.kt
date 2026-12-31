@@ -219,7 +219,7 @@ fun LedgerSection(ownerId: String) {
                     Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(C.cardAlt)
+                        .background(C.tile)
                         .clickable { UiStore.open(Overlay.EntryEdit(null, ownerId, if (kind == "income" || kind == "credit") "credit" else "debit", kind)) }
                         .padding(vertical = 12.dp, horizontal = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -504,7 +504,7 @@ private fun PayPctRing(entry: LedgerEntry) {
         }
         Text(
             "$pctPaid%",
-            fontSize = F.tiny.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
             color = if (done) C.green else C.brand,
         )
@@ -627,7 +627,7 @@ fun EntryCard(entry: LedgerEntry, running: Double) {
                         .fillMaxWidth()
                         .padding(top = 6.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(C.cardAlt)
+                        .background(C.canvas)
                         .clickable { UiStore.open(Overlay.EntryEdit(entry.id, entry.ownerId)) },
                 ) {
                     Text(

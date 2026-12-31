@@ -122,6 +122,8 @@ fun CallmonyApp() {
     // explicitly stay perfectly quiet.
     androidx.compose.runtime.CompositionLocalProvider(
         androidx.compose.foundation.LocalIndication provides PressIndication,
+        androidx.compose.material3.LocalTextStyle provides
+            androidx.compose.material3.LocalTextStyle.current.copy(fontFamily = com.callmony.ui.kit.appFontFamily()),
         // the whole app mirrors for Arabic, whatever the phone's own language
         androidx.compose.ui.platform.LocalLayoutDirection provides
             if (com.callmony.i18n.isRTL(com.callmony.i18n.currentLang().code)) androidx.compose.ui.unit.LayoutDirection.Rtl

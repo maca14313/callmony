@@ -159,8 +159,8 @@ android {
         // keypad keys, the hugging title underline, the three-zone entry
         // card, the contact page's lost "Single entries" heading row, and
         // the backup round-trip battery for every canvas field.
-        versionCode = 67
-        versionName = "1.7.0"
+        versionCode = 68
+        versionName = "1.7.1"
     }
 
     signingConfigs {

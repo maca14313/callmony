@@ -66,6 +66,7 @@ import com.callmony.platform.Platform
 import com.callmony.ui.kit.Avatar
 import com.callmony.ui.kit.C
 import com.callmony.ui.kit.IconBtn
+import com.callmony.ui.kit.keyDip
 import com.callmony.ui.kit.MdiIcon
 import com.callmony.ui.kit.Money
 import com.callmony.ui.kit.focusRing
@@ -387,42 +388,32 @@ fun KeypadSheet() {
                 )
             }
         }
-        // number display — v1.6.15: a REAL editable native field with the
-        // software keyboard suppressed (RN parity: TextInput with
-        // showSoftInputOnFocus=false). Long-press gives the full native
-        // Copy · Cut · Paste · Select-all menu with selection handles;
-        // the 12-key grid stays the only way to type digits.
-        // v1.6.39: a slimmer band (52–68dp) — the compact-container spec.
+        // the number: a real native field (Copy, Cut, Paste, Select all) with
+        // the system keyboard held back; the grid below does the typing
         Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp)
-                .heightIn(min = 52.dp, max = 68.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp).heightIn(min = 56.dp, max = 68.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Spacer(Modifier.size(44.dp)) // balances the backspace: the number sits dead centre
             NoImeNumberField(
                 value = number,
                 onValueChange = { onChangeNumber(it) },
                 fontSizeSp = when {
-                    number.length <= 12 -> 28
-                    number.length <= 16 -> 24
-                    else -> 21
+                    number.length <= 11 -> 34
+                    number.length <= 14 -> 28
+                    number.length <= 18 -> 23
+                    else -> 19
                 },
                 textColor = C.ink,
                 cursorColor = C.brand,
                 modifier = Modifier
                     .weight(1f)
                     .defaultMinSize(minHeight = 44.dp)
-                    // v1.6.29 — INPUT PRESS FEEDBACK: the number display is
-                    // an input too (paste/cut live here) — same veil.
-                    .pressVeil(corner = 10.dp)
-                    // v1.6.31 — ring colour while the number display is
-                    // active (the caret lives here)
-                    .focusRing(corner = 10.dp),
+                    .pressVeil(corner = 10.dp),
             )
             // paste + backspace
             if (number.isEmpty()) {
-                IconBtn("content-paste", { pasteFromClipboard() }, size = 38, color = C.sub)
+                IconBtn("content-paste", { pasteFromClipboard() }, size = 44, color = C.sub)
             } else {
                 Box(
                     Modifier
@@ -433,38 +424,31 @@ fun KeypadSheet() {
                             onClick = { backspace() },
                         ),
                     contentAlignment = Alignment.Center,
-                ) { MdiIcon("backspace-outline", 22, C.sub) }
+                ) { MdiIcon("backspace-outline", 24, C.sub) }
             }
         }
         if (number.isNotEmpty() && exactMatch == null) Spacer(Modifier.height(2.dp))
-        // 3×4 key grid — flat tiles, letters under digits.
-        // v1.6.39 — COMPACT CONTAINER, BIGGER KEYS (the user's spec: "make
-        // the mean call keypad contener compact but make the keypads keys
-        // bigger"): the grid trims its side air (22→14dp) and gaps (9→7dp)
-        // so every tile grows WIDER, and the tiles grow TALLER too
-        // (48–62 → 56–74dp) with bigger digits (24 → 27sp) — while the
-        // panel's chrome around it (grabber, header, number display,
-        // action row) all slimmed down, so the whole container stays
-        // compact while the keys themselves are visibly larger.
+        // 3×4 grid of soft pill keys, letters under the digits
         com.callmony.ui.kit.LtrOnly {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             for (row in listOf(0, 3, 6, 9)) {
                 Row(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     for (k in KEYS.subList(row, row + 3)) {
                         Column(
                             Modifier
                                 .weight(1f)
-                                .heightIn(min = 56.dp, max = 74.dp)
-                                .clip(RoundedCornerShape(20.dp))
+                                .height(62.dp)
+                                .keyDip(pressedKey == k.d)
+                                .clip(CircleShape)
                                 // v1.6.27 — pressed-state feedback (the keys
                                 // bypass LocalIndication, see pressedKey above)
-                                .background(if (pressedKey == k.d) C.brandSoft else C.cardAlt)
+                                .background(if (pressedKey == k.d) C.brandSoft else C.tile)
                                 .semantics {
                                     role = Role.Button
                                     onClick { pressKey(k.d); true }
@@ -483,14 +467,15 @@ fun KeypadSheet() {
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
-                            Text(k.d, fontSize = 27.sp, fontWeight = FontWeight.Medium, color = C.ink)
+                            Text(k.d, fontSize = 28.sp, lineHeight = 31.sp, fontWeight = FontWeight.Medium, color = if (k.d == "*" || k.d == "#") C.sub else C.ink)
                             if (k.letters != null) {
                                 Text(
                                     k.letters,
                                     fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    lineHeight = 13.sp,
+                                    fontWeight = FontWeight.Medium,
                                     color = C.faint,
-                                    letterSpacing = 2.sp,
+                                    letterSpacing = 1.5.sp,
                                 )
                             }
                         }
@@ -499,37 +484,31 @@ fun KeypadSheet() {
             }
         }
         }
-        // action row: video · call · add-contact — v1.6.39: slimmer (compact)
+        // message, call, save: one row, the call button takes the width
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 14.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            val on = number.isNotEmpty()
             Box(
-                Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(C.cardAlt)
-                    .clickable(enabled = number.isNotEmpty()) { close(); Messengers.smsLink(number) },
+                Modifier.size(58.dp).clip(CircleShape).background(C.tile)
+                    .clickable(enabled = on) { close(); Messengers.smsLink(number) },
                 contentAlignment = Alignment.Center,
-            ) { MdiIcon("message-text-outline", 20, if (number.isNotEmpty()) C.sub else C.faint) }
-            // call button — the one control that GREW with the keys
+            ) { MdiIcon("message-text-outline", 23, if (on) C.brand else C.faint) }
+            Row(
+                Modifier.weight(1f).height(58.dp).clip(CircleShape).background(C.brand).clickable { call() },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally),
+            ) {
+                MdiIcon("phone", 24, C.onBrand)
+                Text(t("act.call"), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = C.onBrand, maxLines = 1)
+            }
             Box(
-                Modifier
-                    .size(100.dp, 56.dp)
-                    .clip(CircleShape)
-                    .background(C.brand)
-                    .clickable { call() },
+                Modifier.size(58.dp).clip(CircleShape).background(C.tile)
+                    .clickable(enabled = on) { addContact() },
                 contentAlignment = Alignment.Center,
-            ) { MdiIcon("phone", 26, C.onBrand) }
-            Box(
-                Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(C.cardAlt)
-                    .clickable(enabled = number.isNotEmpty()) { addContact() },
-                contentAlignment = Alignment.Center,
-            ) { MdiIcon("account-plus-outline", 20, if (number.isNotEmpty()) C.sub else C.faint) }
+            ) { MdiIcon("account-plus-outline", 23, if (on) C.brand else C.faint) }
         }
     }
 }

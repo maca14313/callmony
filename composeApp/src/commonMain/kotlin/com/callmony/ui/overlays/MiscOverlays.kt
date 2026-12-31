@@ -240,7 +240,7 @@ fun SearchOverlay() {
                     value = query,
                     onValueChange = { query = it },
                     singleLine = true,
-                    textStyle = TextStyle(fontSize = 16.sp, color = C.ink),
+                    textStyle = TextStyle(fontSize = 16.sp, color = C.ink, fontFamily = com.callmony.ui.kit.appFontFamily()),
                     cursorBrush = SolidColor(C.brand),
                     modifier = Modifier.weight(1f).focusRequester(fieldFocus),
                     decorationBox = { inner -> Box { if (query.isEmpty()) Text(t("sr.placeholder"), fontSize = 16.sp, color = C.faint, maxLines = 1); inner() } },

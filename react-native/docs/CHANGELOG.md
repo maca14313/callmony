@@ -4,6 +4,17 @@ All notable changes to callmony. Dates follow the git history; the APK for each 
 
 ---
 
+## v1.7.1 (versionCode 68): borderless, new keypad and calculator, new font (2026-12-31)
+
+- Call cards, entry cards, notes, accounts, buttons and fields lose their outlines; a soft fill sets them off the white canvas.
+- Keypad: round keys, a larger centred number, and a wide Call button between message and save.
+- Calculator: round keys, larger digits and display, one accent for operators.
+- Figtree (SIL Open Font License) is used across the whole app, the calculation canvas included.
+- Fixed: General income saved by 1.6.51 and earlier was stored with its type and kind swapped, so it counted as money out and was missing from the Income and Expense totals. Those entries are put right when the app loads them or restores a backup.
+- Calculator: the running result sits directly under the sum.
+
+---
+
 ## v1.7.0 (versionCode 67): every feature checked and fixed, UI redrawn (2026-12-30)
 
 ### Fixed

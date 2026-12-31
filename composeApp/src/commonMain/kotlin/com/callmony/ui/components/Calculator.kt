@@ -1,6 +1,9 @@
 package com.callmony.ui.components
 
 import androidx.compose.foundation.background
+import com.callmony.ui.kit.keyDip
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -437,21 +440,22 @@ fun CalculatorSheet() {
         // (40sp → 16sp) and wraps to 3 lines, so a 15-digit operand chain
         // stays fully readable instead of collapsing into an ellipsis.
         fun mainFontSize(s: String): Int = when {
-            s.length <= 10 -> 40
-            s.length <= 13 -> 34
-            s.length <= 16 -> 28
-            s.length <= 20 -> 23
-            s.length <= 26 -> 19
-            else -> 16
+            s.length <= 8 -> 60
+            s.length <= 10 -> 50
+            s.length <= 13 -> 40
+            s.length <= 16 -> 32
+            s.length <= 20 -> 26
+            s.length <= 26 -> 21
+            else -> 18
         }
         fun subFontSize(s: String): Int = when {
-            s.length <= 14 -> 24
-            s.length <= 20 -> 19
-            else -> 15
+            s.length <= 14 -> 26
+            s.length <= 20 -> 21
+            else -> 16
         }
         Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
             // display zone — 45% of the body height
-            Column(Modifier.weight(45f)) {
+            Column(Modifier.weight(42f)) {
                 // display — v1.6.27 — FULLY BORDERLESS: no border, no card
                 // tone, no frame of any kind (user report: "the display
                 // should not have visible border") — the numbers sit directly
@@ -468,22 +472,29 @@ fun CalculatorSheet() {
                         .weight(1f),
                     contentAlignment = Alignment.BottomEnd,
                 ) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp)) {
-                        Text(
-                            displaySub ?: "",
-                            fontSize = subFontSize(displaySub ?: "").sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (displaySub == "Error") C.red else C.sub,
-                            textAlign = TextAlign.End,
-                            modifier = Modifier.fillMaxWidth(),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    Column(Modifier.fillMaxSize().padding(horizontal = 6.dp).padding(top = 12.dp, bottom = 4.dp)) {
+                        // one line under the big number: the running result while
+                        // typing, the sum that made it after "="
+                        val settled = justEvaluated && result != null
+                        val sub: @Composable () -> Unit = {
+                            Text(
+                                displaySub ?: "",
+                                fontSize = subFontSize(displaySub ?: "").sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (displaySub == "Error") C.red else if (settled) C.sub else C.brand,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.fillMaxWidth(),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(top = 4.dp)
-                                .heightIn(min = 46.dp),
+                                // the native field fills what it is given: the
+                                // weight leaves the line below its room
+                                .weight(1f),
+                            contentAlignment = Alignment.BottomEnd,
                         ) {
                             NoImeNumberField(
                                 value = if (justEvaluated && result != null) result!! else expr,
@@ -498,7 +509,7 @@ fun CalculatorSheet() {
                             if (!(justEvaluated && result != null) && expr.isEmpty()) {
                                 Text(
                                     "0",
-                                    fontSize = 40.sp,
+                                    fontSize = 60.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = C.faint,
                                     textAlign = TextAlign.End,
@@ -506,6 +517,7 @@ fun CalculatorSheet() {
                                 )
                             }
                         }
+                        sub()
                     }
                 }
                 // v1.6.27 — the memory row ONLY inside the ADVANCED panel
@@ -552,8 +564,7 @@ fun CalculatorSheet() {
                             .fillMaxWidth()
                             .weight(0.9f, fill = false)
                             .clip(RoundedCornerShape(16.dp))
-                            .border(1.dp, C.line, RoundedCornerShape(16.dp))
-                            .background(C.card)
+                            .background(C.tile)
                             .heightIn(max = 150.dp)
                             .verticalScroll(rememberScrollState()),
                     ) {
@@ -592,9 +603,9 @@ fun CalculatorSheet() {
             // (weight(1f) × fillMaxHeight) with a slightly tighter 8dp gap —
             // they can never overlap again, at any size.
             com.callmony.ui.kit.LtrOnly {
-Column(
-                Modifier.padding(top = 12.dp).weight(55f),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                Column(
+                Modifier.padding(top = 12.dp).weight(58f),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
             ) {
                 val rows = listOf(
                     listOf(
@@ -629,7 +640,7 @@ Column(
                     ),
                 )
                 for (row in rows) {
-                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         for (ck in row) {
                             // one calm pad: plain digits, tinted operators, one solid =
                             val (fg, bg) = when (ck.kind) {
@@ -637,14 +648,17 @@ Column(
                                 CalcKeyKind.OP -> C.brand to C.brandSoft
                                 CalcKeyKind.CLEAR -> C.red to C.chip
                                 CalcKeyKind.BACK, CalcKeyKind.PERCENT -> C.sub to C.chip
-                                CalcKeyKind.NUM -> C.ink to C.cardAlt
+                                CalcKeyKind.NUM -> C.ink to C.tile
                             }
                             val isHold = ck.kind == CalcKeyKind.BACK
+                            val touch = remember(ck.label) { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                            val down by touch.collectIsPressedAsState()
                             Box(
                                 Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
-                                    .clip(RoundedCornerShape(18.dp))
+                                    .keyDip(down || (isHold && backHeld))
+                                    .clip(CircleShape)
                                     // v1.6.27 — pressed-state on the hold key
                                     // (pointerInput bypasses LocalIndication)
                                     .background(if (isHold && backHeld) C.line else bg)
@@ -663,14 +677,19 @@ Column(
                                                 )
                                             }
                                         } else {
-                                            Modifier.clickable { ck.onPress() }
+                                            Modifier.clickable(touch, androidx.compose.foundation.LocalIndication.current) { ck.onPress() }
                                         }
                                     ),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text(
+                                if (isHold) com.callmony.ui.kit.MdiIcon("backspace-outline", 24, fg)
+                                else Text(
                                     ck.label,
-                                    fontSize = if (ck.kind == CalcKeyKind.NUM) 25.sp else 22.sp,
+                                    fontSize = when (ck.kind) {
+                                        CalcKeyKind.OP, CalcKeyKind.EQ -> 32.sp
+                                        CalcKeyKind.CLEAR, CalcKeyKind.PERCENT -> 24.sp
+                                        else -> 28.sp
+                                    },
                                     fontWeight = FontWeight.Medium,
                                     color = fg,
                                 )

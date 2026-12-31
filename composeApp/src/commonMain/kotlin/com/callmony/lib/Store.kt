@@ -1189,7 +1189,8 @@ object AppStore {
         }
     }
 
-    fun restoreBackup(data: PersistedData, mode: String) {
+    fun restoreBackup(backup: PersistedData, mode: String) {
+        val data = backup.copy(entries = backup.entries.map(::repairEntryType))
         if (mode == "replace") {
             state.reminders.forEach { cancelReminderNotification(it.id) }
             val keepPin = state.settings.pinHash // the lock belongs to this phone, not to the file

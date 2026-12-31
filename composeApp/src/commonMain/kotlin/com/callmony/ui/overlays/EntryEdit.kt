@@ -1109,8 +1109,7 @@ fun EntryEditOverlay(
                     Modifier
                         .size(28.dp)
                         .clip(RoundedCornerShape(9.dp))
-                        .background(if (prefixMode != "none") C.brandSoft else C.card)
-                        .border(1.dp, if (prefixMode != "none") C.brand else C.line, RoundedCornerShape(9.dp))
+                        .background(if (prefixMode != "none") C.brandSoft else C.chip)
                         .clickable { prefixMode = nextPrefix }
                         .testTag("calcPrefixBtn"),
                     contentAlignment = Alignment.Center,
@@ -1131,7 +1130,6 @@ fun EntryEditOverlay(
                         .size(28.dp)
                         .clip(RoundedCornerShape(9.dp))
                         .background(C.brandSoft)
-                        .border(1.dp, C.brand, RoundedCornerShape(9.dp))
                         .clickable { currencySheet = true }
                         .testTag("calcCurrencyBtn"),
                     contentAlignment = Alignment.Center,
@@ -1153,8 +1151,7 @@ fun EntryEditOverlay(
                     Modifier
                         .size(28.dp)
                         .clip(RoundedCornerShape(9.dp))
-                        .background(if (calcFontSpOf(calcFontSizeSel) != DEFAULT_CALC_SP) C.brandSoft else C.card)
-                        .border(1.dp, if (calcFontSpOf(calcFontSizeSel) != DEFAULT_CALC_SP) C.brand else C.line, RoundedCornerShape(9.dp))
+                        .background(if (calcFontSpOf(calcFontSizeSel) != DEFAULT_CALC_SP) C.brandSoft else C.chip)
                         .clickable { fontSheet = true }
                         .testTag("calcFontBtn"),
                     contentAlignment = Alignment.Center,
@@ -1168,8 +1165,7 @@ fun EntryEditOverlay(
                     Modifier
                         .size(28.dp)
                         .clip(RoundedCornerShape(9.dp))
-                        .background(if (calcAdvanced) C.brandSoft else C.card)
-                        .border(1.dp, if (calcAdvanced) C.brand else C.line, RoundedCornerShape(9.dp))
+                        .background(if (calcAdvanced) C.brandSoft else C.chip)
                         .clickable { calcAdvanced = !calcAdvanced }
                         .testTag("calcAdvanced"),
                     contentAlignment = Alignment.Center,
@@ -1195,7 +1191,7 @@ fun EntryEditOverlay(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
                     .padding(top = 2.dp, bottom = 2.dp)
-                    .heightIn(min = 24.dp)
+                    .heightIn(min = 20.dp)
                     .testTag("calcTitleRow")
                     .drawBehind {
                         // the ONLY decoration: the bottom border
@@ -1570,7 +1566,6 @@ fun EntryEditOverlay(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
                             .background(C.cardAlt.copy(alpha = 0.5f))
-                            .border(1.dp, C.line, RoundedCornerShape(8.dp))
                             .testTag("calcStepsBox"),
                     ) {
                         Text(
@@ -1692,8 +1687,7 @@ fun EntryEditOverlay(
                     Modifier
                         .height(30.dp)
                         .clip(RoundedCornerShape(9.dp))
-                        .background(C.card)
-                        .border(1.dp, C.line, RoundedCornerShape(9.dp)),
+                        .background(C.card),
                 ) {
                     Box(
                         Modifier
@@ -1936,8 +1930,7 @@ private fun SmallCalcBtn(label: String, enabled: Boolean = true, onPress: () -> 
         Modifier
             .height(30.dp)
             .clip(RoundedCornerShape(9.dp))
-            .background(if (enabled) C.brandSoft else C.card)
-            .border(1.dp, if (enabled) C.brand else C.line, RoundedCornerShape(9.dp))
+            .background(if (enabled) C.brandSoft else C.chip)
             .clickable(enabled = enabled) { vibrate(longArrayOf(8)); onPress() }
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
@@ -2209,8 +2202,7 @@ private fun SpaceKey(modifier: Modifier = Modifier, onPress: (String) -> Unit) {
     Box(
         modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(C.card)
-            .border(1.dp, C.line, RoundedCornerShape(14.dp))
+            .background(C.tile)
             .pressKey(
                 key = "space",
                 initialDelayMs = SPACE_REPEAT_DELAY_MS,
@@ -2271,23 +2263,10 @@ private fun CalcKey(key: String, modifier: Modifier = Modifier, onPress: (String
         modifier
             .clip(RoundedCornerShape(14.dp))
             .background(when {
-                key == "⌫" -> Color(0x1dd64545)
-                key == "AC" -> Color(0x1dd64545)
-                key == "%" -> Color(0x1f4a7d9b)
-                key == "±" -> Color(0x1f4a7d9b)
+                key == "⌫" || key == "AC" || key == "%" || key == "±" -> C.chip
                 op -> C.brandSoft
-                else -> C.card
+                else -> C.tile
             })
-            .border(
-                1.dp,
-                when {
-                    key == "⌫" || key == "AC" -> C.red
-                    key == "%" || key == "±" -> Color(0xFF4a7d9b)
-                    op -> C.brand
-                    else -> C.line
-                },
-                RoundedCornerShape(14.dp),
-            )
             .pressKey(
                 key = key,
                 initialDelayMs = if (key == "⌫") BACKSPACE_REPEAT_DELAY_MS else null,
@@ -2299,9 +2278,9 @@ private fun CalcKey(key: String, modifier: Modifier = Modifier, onPress: (String
         contentAlignment = Alignment.Center,
     ) {
         if (key == "⌫") {
-            MdiIcon("backspace-outline", 20, C.red)
+            MdiIcon("backspace-outline", 21, C.sub)
         } else if (key == "AC") {
-            Text("AC", fontSize = F.small.sp, fontWeight = FontWeight.ExtraBold, color = C.red, fontFamily = ff)
+            Text("AC", fontSize = F.body.sp, fontWeight = FontWeight.SemiBold, color = C.red, fontFamily = ff)
         } else {
             Text(
                 display,
@@ -2310,7 +2289,7 @@ private fun CalcKey(key: String, modifier: Modifier = Modifier, onPress: (String
                 fontFamily = ff,
                 color = when {
                     op -> C.brand
-                    key == "%" || key == "±" -> Color(0xFF4a7d9b)
+                    key == "%" || key == "±" -> C.sub
                     else -> C.ink
                 },
             )
@@ -2350,7 +2329,6 @@ private fun PayChip(tag: String, enabled: Boolean = true, onPress: () -> Unit) {
             .height(24.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(if (enabled) C.brandSoft else C.cardAlt.copy(alpha = 0.5f))
-            .border(1.dp, if (enabled) C.brand else C.line, RoundedCornerShape(8.dp))
             .clickable(enabled = enabled) { vibrate(longArrayOf(8)); onPress() }
             .testTag(tag)
             .padding(horizontal = 8.dp),

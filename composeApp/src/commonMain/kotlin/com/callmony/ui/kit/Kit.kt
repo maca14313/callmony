@@ -524,11 +524,12 @@ fun Money(
 @Composable
 fun FitText(text: String, size: Int, color: Color, weight: FontWeight = FontWeight.Bold, minSize: Int = 13, modifier: Modifier = Modifier) {
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val family = appFontFamily()
     androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
         val max = constraints.maxWidth
         val fit = remember(text, size, max) {
             var s = size
-            while (s > minSize && measurer.measure(text, TextStyle(fontSize = s.sp, fontWeight = weight), maxLines = 1, softWrap = false).size.width > max) s--
+            while (s > minSize && measurer.measure(text, TextStyle(fontSize = s.sp, fontWeight = weight, fontFamily = family), maxLines = 1, softWrap = false).size.width > max) s--
             s
         }
         Text(text, fontSize = fit.sp, fontWeight = weight, color = color, maxLines = 1, softWrap = false)
@@ -593,6 +594,15 @@ fun parseHexColor(hex: String): Color {
 
 /* ---------------- buttons / chips / cards ---------------- */
 
+/** Pad keys dip a little under the finger. One short tween per press. */
+@Composable
+fun Modifier.keyDip(pressed: Boolean): Modifier {
+    val s by androidx.compose.animation.core.animateFloatAsState(
+        if (pressed) 0.93f else 1f, androidx.compose.animation.core.tween(if (pressed) 40 else 120),
+    )
+    return graphicsLayer { scaleX = s; scaleY = s }
+}
+
 /** Number pads read 1-2-3 in every language, right-to-left ones included. */
 @Composable
 fun LtrOnly(content: @Composable () -> Unit) {
@@ -633,7 +643,7 @@ fun Btn(
     val bg = when (variant) {
         "primary" -> C.brand
         "danger" -> C.red
-        "secondary" -> C.card
+        "secondary" -> C.chip
         "soft" -> C.brandSoft
         "dangerSoft" -> C.red.copy(alpha = 0.10f)
         else -> Color.Transparent
@@ -651,7 +661,6 @@ fun Btn(
             // v1.6.25 — flat design (user spec): the filled button keeps its
             // solid brand fill as the affordance; the v1.6.24 drop shadow is
             // gone — clean flat surfaces + subtle borders, no heavy shadows.
-            .then(if (variant == "secondary") Modifier.border(1.dp, C.line, shape) else Modifier)
             .clip(shape)
             .background(bg)
             .clickable(enabled = !off) { onPress() }
@@ -755,18 +764,14 @@ fun Chip(
 @Composable
 fun Card(modifier: Modifier = Modifier, onPress: (() -> Unit)? = null, children: @Composable () -> Unit) {
     val C = C()
-    // v1.6.25 — FLAT + BORDERED (redesign spec: "clean, flat surfaces and
-    // subtle borders over heavy shadows, neumorphism, gradients"). The
-    // v1.6.24 2dp shadow is gone; the hairline outline carries the layer.
-    // Radius/padding snapped to the 4dp system: 16dp corners, 12dp inset.
-    val shape = RoundedCornerShape(16.dp)
+    // flat and borderless: the soft tile fill carries the layer
+    val shape = RoundedCornerShape(18.dp)
     if (onPress != null) {
         Box(Modifier.clip(shape).clickable { onPress() }) {
             Column(
                 modifier
                     .clip(shape)
-                    .background(C.card)
-                    .border(1.dp, C.line, shape)
+                    .background(C.tile)
                     .padding(12.dp)
             ) { children() }
         }
@@ -774,8 +779,7 @@ fun Card(modifier: Modifier = Modifier, onPress: (() -> Unit)? = null, children:
         Column(
             modifier
                 .clip(shape)
-                .background(C.card)
-                .border(1.dp, C.line, shape)
+                .background(C.tile)
                 .padding(12.dp)
         ) { children() }
     }
@@ -951,7 +955,6 @@ fun Field(
                 // it) holds focus (user report: "need a ring colour on the
                 // inputs when they are active").
                 .focusRing()
-                .border(1.dp, C.line, RoundedCornerShape(14.dp))
                 .background(C.inputBg, RoundedCornerShape(14.dp))
                 .padding(horizontal = 14.dp)
                 .heightIn(min = 48.dp),
@@ -960,7 +963,7 @@ fun Field(
             BasicTextField(
                 value = value,
                 onValueChange = onChangeText,
-                textStyle = TextStyle(fontSize = F.body.sp, color = C.ink),
+                textStyle = TextStyle(fontSize = F.body.sp, color = C.ink, fontFamily = appFontFamily()),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = when (keyboardType) {
                         "numeric", "number-pad" -> KeyboardType.Number
@@ -1026,7 +1029,6 @@ fun PickerField(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .border(1.dp, C.line, RoundedCornerShape(14.dp))
                 .background(C.inputBg, RoundedCornerShape(14.dp))
                 .clickable { onPress() }
                 .padding(horizontal = 12.dp)

@@ -368,7 +368,7 @@ fun RecentsScreen() {
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 6.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .border(1.dp, Color(0x59b97d10), RoundedCornerShape(14.dp))
+                    .background(C.tile)
                     .clickable { askContacts() }
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -987,14 +987,7 @@ fun CallCard(
         )
     } else emptyList()
 
-    // v1.6.34 — THE LIGHT *CARD* (user report: "you did say Lighter call
-    // cards but you did make it transparent why"). v1.6.30/33 stripped the
-    // per-row chrome entirely — a fully TRANSPARENT flat row + hairline —
-    // which read as "transparent", not "light". The card is a REAL surface
-    // again: a SOLID C.card fill (opaque, clearly lifted off the canvas in
-    // both themes) with a hairline border and 14dp corners, but keeps every
-    // lighter metric from the flat pass (44dp avatar ring, 15sp title,
-    // 12sp meta, compact padding) so it stays easy on the eye.
+    // a soft filled card, no outline (user request)
     Column(Modifier.padding(bottom = 6.dp)) {
         SwipeRow(
             key = row.key,
@@ -1006,15 +999,14 @@ fun CallCard(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(C.card)
-                    .border(1.dp, C.line, RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(C.tile)
                     .padding(start = 12.dp, end = 8.dp, top = 9.dp, bottom = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (row.contact != null) Avatar(row.contact, size = 42)
-                else Box(Modifier.size(42.dp).clip(CircleShape).background(C.chip), contentAlignment = Alignment.Center) {
+                else Box(Modifier.size(42.dp).clip(CircleShape).background(C.canvas), contentAlignment = Alignment.Center) {
                     MdiIcon("account-outline", 22, C.sub)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1061,7 +1053,7 @@ fun CallCard(
                         Modifier
                             .size(42.dp)
                             .clip(CircleShape)
-                            .background(C.chip)
+                            .background(C.canvas)
                             .combinedClickable(
                                 onClick = { onCall(callNumber) },
                                 // hold: pick which number when there are several
@@ -1106,8 +1098,7 @@ private fun NumberTile(
         Modifier
             .widthIn(min = 186.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(C.cardAlt)
-            .border(1.dp, C.line, RoundedCornerShape(14.dp))
+            .background(C.tile)
             .combinedClickable(onClick = onCall, onLongClick = onCopy)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),

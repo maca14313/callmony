@@ -158,6 +158,33 @@ class FixesV170Test {
     }
 
     @Test
+    fun oldGeneralIncomeAndExpenseCountTheRightWay() {
+        // exactly what 1.6.51 wrote from the General tab
+        val old = listOf(
+            LedgerEntry("i", "general", "income", "credit", 2600.0, date = "2026-12-31"),
+            LedgerEntry("x", "general", "expense", "debit", 600.0, date = "2026-12-31"),
+            LedgerEntry("c", "c:1", "credit", "credit", 50.0, date = "2026-12-31"),
+        )
+        val json = kotlinx.serialization.json.Json.encodeToString(
+            kotlinx.serialization.builtins.ListSerializer(LedgerEntry.serializer()), old,
+        )
+        val before = com.callmony.platform.Platform.kv
+        com.callmony.platform.Platform.kv = object : com.callmony.platform.KvStore by before {
+            override fun read(key: String): String? = if (key == "callmony.entries") json else null
+        }
+        val loaded = try { Db.loadAll().entries } finally { com.callmony.platform.Platform.kv = before }
+        assertEquals(2000.0, ownerBalances(loaded, emptyList())["general"]!!, 0.001)
+        assertEquals(2600.0, totalsForOwner(loaded, "general").credit, 0.001)
+        assertEquals(600.0, totalsForOwner(loaded, "general").debit, 0.001)
+        assertEquals("income", loaded.first { it.id == "i" }.kind)
+        assertEquals(old[2], loaded.first { it.id == "c" })
+
+        AppStore.state.entries = emptyList()
+        AppStore.restoreBackup(AppStore.snapshot().copy(entries = old), "replace")
+        assertEquals(2000.0, ownerBalances(AppStore.state.entries, emptyList())["general"]!!, 0.001)
+    }
+
+    @Test
     fun restoringABackupNeverRemovesThisPhonesPin() {
         AppStore.state.entries = listOf(LedgerEntry("1", "general", "credit", "income", 5.0, date = "2026-12-01"))
         val backup = AppStore.snapshot()

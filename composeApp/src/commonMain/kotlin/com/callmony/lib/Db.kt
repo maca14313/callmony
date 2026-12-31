@@ -66,7 +66,7 @@ object Db {
         } catch (_: Exception) { DEFAULT_SETTINGS }
         return PersistedData(
             contactX = readList(K.contactX) { json.decodeFromString(ContactX.serializer(), it) },
-            entries = readList(K.entries) { json.decodeFromString(LedgerEntry.serializer(), it) },
+            entries = readList(K.entries) { json.decodeFromString(LedgerEntry.serializer(), it) }.map(::repairEntryType),
             groups = readList(K.groups) { json.decodeFromString(LedgerGroup.serializer(), it) },
             lists = readList(K.lists) { json.decodeFromString(CalcList.serializer(), it) },
             notes = readList(K.notes) { json.decodeFromString(Note.serializer(), it) },

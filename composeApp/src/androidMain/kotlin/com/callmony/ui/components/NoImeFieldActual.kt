@@ -88,12 +88,12 @@ actual fun NoImeNumberField(
     val hlArgb = if (highlightColor == Color.Unspecified) textColorArgb else highlightColor.toArgb()
     // a stable holder so the watcher survives recompositions
     val state = remember { NumberFieldState() }
-    // v1.6.50 — the calculation typeface: the bundled IBM Plex Sans Medium
+    // v1.6.50 — the calculation typeface: the bundled Figtree Medium
     // face read straight from the APK's composeResources assets (works on
     // every API level — assets predate the res/font system), with the
     // platform's sans-serif-medium as the guarded fallback (a JVM harness
     // without the assets lands there and renders exactly as before)
-    val calcTypeface = if (calcFont) calcPlexTypeface() else null
+    val calcTypeface = appTypeface()
 
     // v1.6.41 — the caret: real view focus, re-requested whenever the token
     //   bumps (canvas open, Aa/123 toggle, Next line, unlock).
@@ -136,7 +136,7 @@ actual fun NoImeNumberField(
                 // sheet's display, the plain calculator) keeps the classic
                 // Bold — and the tight tracking only rides the light cut.
                 // v1.6.50 — with the calculation typeface armed the field
-                // renders in the bundled IBM Plex Sans Medium cut instead
+                // renders in the bundled Figtree Medium cut instead
                 // (the same family every other calculation surface uses).
                 typeface = when {
                     calcTypeface != null -> calcTypeface
@@ -324,29 +324,29 @@ private class NumberFieldState {
     var postQueued = false
 }
 
-/** v1.6.50 — the bundled IBM Plex Sans Medium face for the number-mode
+/** v1.6.50 — the bundled Figtree Medium face for the number-mode
  *  active line, read once from the APK's composeResources assets (the same
  *  bundling path the logo uses) and cached process-wide. Returns null —
  *  never throws — when the face cannot load (a JVM harness without the
  *  assets), so the caller falls back to sans-serif-medium and renders
  *  exactly as before. */
-private var plexTypefaceCache: android.graphics.Typeface? = null
-private var plexTypefaceResolved = false
+private var typefaceCache: android.graphics.Typeface? = null
+private var appTypefaceResolved = false
 
-private fun calcPlexTypeface(): android.graphics.Typeface? {
-    if (plexTypefaceResolved) return plexTypefaceCache
-    plexTypefaceResolved = true
-    plexTypefaceCache = runCatching {
+private fun appTypeface(): android.graphics.Typeface? {
+    if (appTypefaceResolved) return typefaceCache
+    appTypefaceResolved = true
+    typefaceCache = runCatching {
         // appContext is lateinit — a call before Application.onCreate lands
         // here as UninitializedPropertyAccessException and degrades to the
         // fallback face instead of crashing
         val ctx = com.callmony.AndroidPlatform.appContext
         android.graphics.Typeface.createFromAsset(
             ctx.assets,
-            "composeResources/callmony.composeapp.generated.resources/font/calcfont_medium.ttf",
+            "composeResources/callmony.composeapp.generated.resources/font/figtree_medium.ttf",
         )
     }.getOrNull()
-    return plexTypefaceCache
+    return typefaceCache
 }
 
 private fun EditText.pxToSp(px: Float): Float = px / resources.displayMetrics.scaledDensity

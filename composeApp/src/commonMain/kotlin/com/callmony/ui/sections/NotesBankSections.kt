@@ -1,7 +1,6 @@
 package com.callmony.ui.sections
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -99,8 +98,8 @@ fun NotesSection(ownerId: String) {
                     onTap = { UiStore.open(Overlay.NoteEdit(n.id, ownerId)) },
                 ) {
                     Column(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.card)
-                            .border(1.dp, C.line, RoundedCornerShape(16.dp)).padding(14.dp),
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(C.tile)
+                            .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -200,11 +199,11 @@ fun BankSection(ownerId: String) {
                     onTap = { UiStore.open(Overlay.BankEdit(b.id, ownerId)) },
                 ) {
                     Column(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.card)
-                            .border(1.dp, C.line, RoundedCornerShape(16.dp)).padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 6.dp),
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(C.tile)
+                            .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 6.dp),
                     ) {
                         Row(Modifier.padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Box(Modifier.size(40.dp).clip(CircleShape).background(C.chip), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(40.dp).clip(CircleShape).background(C.canvas), contentAlignment = Alignment.Center) {
                                 MdiIcon("bank-outline", 20, C.brand)
                             }
                             Column(Modifier.weight(1f)) {

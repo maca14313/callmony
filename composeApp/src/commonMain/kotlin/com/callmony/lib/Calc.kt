@@ -22,6 +22,15 @@ fun sumPayments(pays: List<Payment>?): Double = r2(pays.orEmpty().sumOf { it.amo
 
 /* ---------------- Ledger ---------------- */
 
+/** Before 1.7 the General tab saved income and expense with type and kind
+ *  swapped (type "income", kind "credit"), so income counted as money out and
+ *  neither showed in the totals. Entries are put right as they are read. */
+fun repairEntryType(e: LedgerEntry): LedgerEntry = when (e.type) {
+    "income" -> e.copy(type = "credit", kind = "income")
+    "expense" -> e.copy(type = "debit", kind = "expense")
+    else -> e
+}
+
 /** remaining on an entry; negative = overpaid → direction flips */
 fun entryRemaining(e: LedgerEntry): Double = r2(e.amount - sumPayments(e.payments))
 
