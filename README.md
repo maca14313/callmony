@@ -104,9 +104,11 @@ RN source in `react-native/src/`.
 
 ## Versioning
 
-**1.7.1 (versionCode 68)** — see `react-native/docs/CHANGELOG.md` for the
+**1.7.2 (versionCode 69)** — see `react-native/docs/CHANGELOG.md` for the
 feature history.
 
+- **1.7.2 (vc69)** — black, white and grey look, favorites that fold away on
+  scroll, calls in one block per day, new contact page and General screen.
 - **1.7.1 (vc68)** — borderless cards, buttons and fields (a soft fill instead
   of an outline), a new keypad and calculator with round keys, and Figtree as
   the one app font.

@@ -47,6 +47,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
@@ -552,18 +555,17 @@ fun BigMoney(value: Double, size: Int = F.hero, signed: Boolean = false, coloriz
 
 @Composable
 fun Avatar(contact: DeviceContact?, size: Int = 46, photo: String? = null) {
-    val palette = avatarColors(contact)
-    val (bg, fg) = parseHexPair(palette)
+    val C = C()
     Box(
         Modifier
             .size(size.dp)
             .clip(CircleShape)
-            .background(bg),
+            .background(C.brandSoft),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             initialsOf(contact),
-            color = fg,
+            color = C.ink,
             fontWeight = FontWeight.Bold,
             fontSize = maxOf(size * 0.36, 13.0).sp,
         )
@@ -871,16 +873,30 @@ fun Segmented(
     inset: Dp = 0.dp,
     onChange: (String) -> Unit,
 ) {
+    val scroll = androidx.compose.foundation.rememberScrollState()
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    // the chosen tab is always in sight, also when something else chose it
+    var spot by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var width by remember { mutableStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(value, spot == null, width) {
+        val r = spot ?: return@LaunchedEffect
+        // scrolling counts from the reading side, positions from the left
+        val from = if (rtl) scroll.maxValue + width - r.right else r.left
+        if (from < scroll.value || from + r.width > scroll.value + width) {
+            scroll.animateScrollTo((from + r.width / 2f - width / 2f).toInt().coerceAtLeast(0))
+        }
+    }
     Row(
         Modifier
             .fillMaxWidth()
-            .horizontalScrollCompat()
+            .onSizeChanged { width = it.width }
+            .horizontalScroll(scroll)
             .padding(horizontal = inset, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         for ((key, label, count) in options) {
-            Chip(
+            Box(if (value == key) Modifier.onGloballyPositioned { spot = it.boundsInParent() } else Modifier) { Chip(
                 label = label,
                 active = value == key,
                 count = count,
@@ -888,15 +904,9 @@ fun Segmented(
                 onPress = { onChange(key) },
                 icon = iconOf?.invoke(key),
                 tint = tintOf?.invoke(key),
-            )
+            ) }
         }
     }
-}
-
-@Composable
-private fun Modifier.horizontalScrollCompat(): Modifier {
-    val state = androidx.compose.foundation.rememberScrollState()
-    return this.horizontalScroll(state)
 }
 
 /** v1.6.17 — live countdown to (or past) a due moment, e.g. "in 2h 15m"

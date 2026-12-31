@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -548,19 +549,17 @@ private fun Header() {
     val C = C()
     val tab = UiStore.tab
     Row(
-        Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp, end = 8.dp),
+        Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (tab == "recents") {
-            LogoTile(32, corner = 9)
-            Box(Modifier.weight(1f)) {
+            LogoTile(40, corner = 12)
+            Column(Modifier.weight(1f)) {
                 com.callmony.ui.kit.LtrOnly {
-                    Row {
-                        Text("call", fontSize = F.title.sp, fontWeight = FontWeight.Bold, color = C.ink)
-                        Text("mony", fontSize = F.title.sp, fontWeight = FontWeight.Bold, color = C.brand)
-                    }
+                    Text("callmony", fontSize = 19.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, color = C.ink)
                 }
+                Text(t("hdr.tagline"), fontSize = F.tiny.sp, lineHeight = 17.sp, color = C.sub, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
         } else {
             Text(
@@ -572,7 +571,7 @@ private fun Header() {
                 fontSize = F.title.sp, fontWeight = FontWeight.Bold, color = C.ink, modifier = Modifier.weight(1f),
             )
         }
-        IconBtn("magnify", { UiStore.open(Overlay.Search()) }, size = 48, color = C.ink)
+        IconBtn("magnify", { UiStore.open(Overlay.Search()) }, size = 44, color = C.ink, bg = C.tile)
     }
 }
 
@@ -613,7 +612,7 @@ private fun BottomNav() {
                 Box(
                     Modifier
                         .size(56.dp, 44.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(CircleShape)
                         .background(if (open) C.brandSoft else C.brand)
                         .clickable {
                             UiStore.closeAll()
@@ -644,7 +643,10 @@ private fun NavSlot(icon: String, label: String, active: Boolean, modifier: Modi
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Box {
+        Box(
+            // the lit item sits on a soft grey pill
+            Modifier.clip(CircleShape).background(if (active) C.brandSoft else Color.Transparent).padding(horizontal = 14.dp, vertical = 3.dp),
+        ) {
             MdiIcon(icon, 24, if (active) C.brand else C.sub)
             if (badge > 0) CountBadge(badge, Modifier.align(Alignment.TopEnd).offset(x = 8.dp, y = (-4).dp))
         }

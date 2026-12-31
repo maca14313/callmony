@@ -130,6 +130,7 @@ actual fun NoImeNumberField(
                 setPadding(0, 0, 0, 0)
                 setTextColor(textColorArgb)
                 textSize = pxToSp(textSizePx)
+                if (android.os.Build.VERSION.SDK_INT >= 29) textCursorDrawable?.mutate()?.let { it.setTint(cursorColor.toArgb()); textCursorDrawable = it }
                 // v1.6.46 — the CALCULATION FONT: the canvas's active line
                 // drops the heavy Bold for sans-serif-medium at Regular
                 // weight (the de-bulked look); everything else (the keypad

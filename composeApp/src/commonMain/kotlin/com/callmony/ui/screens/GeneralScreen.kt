@@ -24,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -89,41 +90,57 @@ fun GeneralScreen() {
             // the round + floats over the end of the list
             .padding(top = 8.dp, bottom = 96.dp),
     ) {
-        Text(t("lg.net"), fontSize = F.small.sp, color = C.sub)
-        BigMoney(net, size = 38, colorize = true)
-        Row(Modifier.padding(top = 14.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OwedTile(t("gv.owedToYou"), owedToYou, "trending-up", C.green, Modifier.weight(1f))
-            OwedTile(t("gv.youOwe"), youOwe, "trending-down", C.red, Modifier.weight(1f))
+        // the one number, on ink
+        val dark = C.mode == "dark"
+        val heroBg = if (dark) C.cardAlt else C.brand
+        val heroInk = if (dark) C.ink else C.onBrand
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(heroBg).padding(16.dp)) {
+            Text(t("lg.net"), fontSize = F.body.sp, fontWeight = FontWeight.SemiBold, color = heroInk)
+            Text(t("gv.acrossEveryone"), fontSize = F.tiny.sp, color = heroInk.copy(alpha = 0.68f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (AppStore.state.settings.hideBalances) Text("•••", fontSize = 40.sp, fontWeight = FontWeight.Bold, color = heroInk)
+            else FitText(com.callmony.lib.money(net), 40, heroInk, minSize = 18, modifier = Modifier.padding(top = 8.dp))
+            Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OwedTile(t("gv.owedToYou"), owedToYou, "arrow-bottom-left", Color(0xFF6FE0AE), heroInk, Modifier.weight(1f))
+                OwedTile(t("gv.youOwe"), youOwe, "arrow-top-right", Color(0xFFFF9C93), heroInk, Modifier.weight(1f))
+            }
         }
 
-        GroupTitle(t("gv.people"))
-        if (people.isEmpty()) {
-            Text(t("gv.noPeopleHint"), fontSize = F.small.sp, color = C.sub, lineHeight = 20.sp, modifier = Modifier.padding(bottom = 14.dp))
-        } else {
-            val shown = if (allPeople) people else people.take(5)
-            shown.forEach { (c, balance) ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { UiStore.open(Overlay.Contact(c.recordID)) }
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Avatar(c, size = 40)
-                    Text(displayName(c), fontSize = F.body.sp, color = C.ink, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Money(balance, signed = true, colorize = true, size = 15, compact = true)
+        Text(t("gv.people"), fontSize = F.h2.sp, fontWeight = FontWeight.Bold, color = C.ink, modifier = Modifier.padding(top = 22.dp, bottom = 10.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(C.tile)) {
+            if (people.isEmpty()) {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    MdiIcon("account-outline", 24, C.sub)
+                    Text(t("gv.noPeopleHint"), fontSize = F.small.sp, color = C.sub, lineHeight = 20.sp)
                 }
+            } else {
+                Spacer(Modifier.height(5.dp))
+                (if (allPeople) people else people.take(4)).forEach { (c, balance) ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { UiStore.open(Overlay.Contact(c.recordID)) }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Avatar(c, size = 42)
+                        Column(Modifier.weight(1f)) {
+                            Text(displayName(c), fontSize = F.body.sp, color = C.ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(if (balance > 0) t("cd.theyOweYou") else t("cd.youOweThem"), fontSize = F.tiny.sp, color = C.sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Money(balance, signed = true, colorize = true, size = 16, compact = true)
+                    }
+                }
+                if (people.size > 4) Row(
+                    Modifier.fillMaxWidth().clickable { allPeople = !allPeople }.padding(vertical = 12.dp),
+                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(if (allPeople) t("act.showLess") else "${t("act.showAll")} (${people.size})", fontSize = F.small.sp, fontWeight = FontWeight.SemiBold, color = C.ink)
+                    MdiIcon(if (allPeople) "chevron-up" else "chevron-down", 18, C.ink)
+                } else Spacer(Modifier.height(5.dp))
             }
-            if (people.size > 5) Btn(
-                small = true, variant = "ghost",
-                label = if (allPeople) t("act.showLess") else "${t("act.showAll")} (${people.size})",
-                icon = if (allPeople) "chevron-up" else "chevron-down",
-                onPress = { allPeople = !allPeople },
-            )
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(16.dp))
 
         // segmented sections
         Segmented(
@@ -148,14 +165,13 @@ fun GeneralScreen() {
 }
 
 @Composable
-private fun OwedTile(label: String, value: Double, icon: String, tone: androidx.compose.ui.graphics.Color, modifier: Modifier) {
-    val C = C()
-    Column(modifier.clip(RoundedCornerShape(16.dp)).background(C.cardAlt).padding(14.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            MdiIcon(icon, 18, tone)
-            Text(label, fontSize = F.tiny.sp, color = C.sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun OwedTile(label: String, value: Double, icon: String, tone: Color, ink: Color, modifier: Modifier) {
+    Column(modifier.clip(RoundedCornerShape(18.dp)).background(ink.copy(alpha = 0.1f)).padding(horizontal = 13.dp, vertical = 11.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            MdiIcon(icon, 15, tone)
+            FitText(label, F.tiny, ink.copy(alpha = 0.75f), FontWeight.Medium, minSize = 10)
         }
-        if (AppStore.state.settings.hideBalances) Text("•••", fontSize = F.title.sp, color = C.faint)
-        else FitText(com.callmony.lib.money(value), F.title, C.ink, modifier = Modifier.padding(top = 4.dp))
+        if (AppStore.state.settings.hideBalances) Text("•••", fontSize = F.h2.sp, color = ink)
+        else FitText(com.callmony.lib.money(value), 19, ink, minSize = 11, modifier = Modifier.padding(top = 3.dp))
     }
 }

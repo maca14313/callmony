@@ -8,9 +8,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 /* callmony — theme tokens (light + dark), an exact mirror of the React
    Native edition's src/theme.ts palette. */
 
-val BRAND = Color(0xFF0B806A)
-val BRAND_DARK = Color(0xFF3ccfb0)
-val INK = Color(0xFF14201e)
+val BRAND = Color(0xFF0C0D0D)
+val BRAND_DARK = Color(0xFFF4F5F5)
+val INK = Color(0xFF0C0D0D)
 val CANVAS = Color(0xFFffffff)
 
 data class ThemeColors(
@@ -43,48 +43,48 @@ val LIGHT = ThemeColors(
     mode = "light",
     canvas = CANVAS,
     card = Color(0xFFffffff),
-    cardAlt = Color(0xFFf5f6f6),
-    tile = Color(0xFFf4f6f6),
+    cardAlt = Color(0xFFf4f4f5),
+    tile = Color(0xFFf4f4f5),
     ink = INK,
-    sub = Color(0xFF5b6765),
-    faint = Color(0xFF7d8987),
-    line = Color(0xFFe8ebea),
+    sub = Color(0xFF5c5f60),
+    faint = Color(0xFF808384),
+    line = Color(0xFFe8e9e9),
     brand = BRAND,
-    brandSoft = Color(0xFFe8f4f1),
+    brandSoft = Color(0xFFe9eaea),
     onBrand = Color(0xFFffffff),
     green = Color(0xFF12805a),
     red = Color(0xFFc93a3a),
     amber = Color(0xFF96650a),
     blue = Color(0xFF3f6f8c),
-    chip = Color(0xFFf3f5f4),
+    chip = Color(0xFFefefF0),
     scrim = Color(0x66000000),
-    inputBg = Color(0xFFf5f6f6),
+    inputBg = Color(0xFFf4f4f5),
     headerBg = CANVAS,
-    track = Color(0xFFe1e5e4),
+    track = Color(0xFFdfe0e1),
 )
 
 val DARK = ThemeColors(
     mode = "dark",
-    canvas = Color(0xFF101413),
-    card = Color(0xFF181e1d),
-    cardAlt = Color(0xFF1e2524),
-    tile = Color(0xFF1a201f),
-    ink = Color(0xFFeef3f2),
-    sub = Color(0xFFa9b6b3),
-    faint = Color(0xFF84918e),
-    line = Color(0xFF28302f),
+    canvas = Color(0xFF101111),
+    card = Color(0xFF191a1b),
+    cardAlt = Color(0xFF1f2021),
+    tile = Color(0xFF1b1c1d),
+    ink = Color(0xFFf2f3f3),
+    sub = Color(0xFFb0b3b4),
+    faint = Color(0xFF8b8e8f),
+    line = Color(0xFF2a2c2d),
     brand = BRAND_DARK,
-    brandSoft = Color(0xFF173a33),
-    onBrand = Color(0xFF06201a),
+    brandSoft = Color(0xFF303233),
+    onBrand = Color(0xFF0c0d0d),
     green = Color(0xFF4fd19c),
     red = Color(0xFFff8a80),
     amber = Color(0xFFe6b84f),
     blue = Color(0xFF8cbbd6),
-    chip = Color(0xFF202826),
+    chip = Color(0xFF27292a),
     scrim = Color(0x99000000),
-    inputBg = Color(0xFF1e2524),
-    headerBg = Color(0xFF101413),
-    track = Color(0xFF36403e),
+    inputBg = Color(0xFF1f2021),
+    headerBg = Color(0xFF101111),
+    track = Color(0xFF3a3d3e),
 )
 
 /** The OS color scheme, observed reactively (0 = unspecified/light, 1 = dark). */

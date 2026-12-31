@@ -191,15 +191,14 @@ fun LedgerSection(ownerId: String) {
     Column {
         /* the one number that matters, then what it is made of */
         Column(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
-            if (isGeneral) {
-                Text(t("lg.net"), fontSize = F.tiny.sp, color = C.sub)
-                BigMoney(r2(credit - debit), size = F.title, colorize = true, modifier = Modifier.padding(bottom = 10.dp))
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.tile).padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Stat(if (isGeneral) t("lg.income") else t("cd.theyOweYou"), credit, Modifier.weight(1f))
                 Stat(if (isGeneral) t("lg.expense") else t("cd.youOweThem"), debit, Modifier.weight(1f))
-                IconBtn("folder-plus-outline", { renameGroup = "new"; renameTitle = "" }, size = 40)
-                if (mine.isNotEmpty()) IconBtn("share-variant-outline", { shareSheet = true }, size = 40)
+                if (isGeneral) Stat(t("lg.net"), r2(credit - debit), Modifier.weight(1f))
+                else LedgerTools(mine.isNotEmpty(), { renameGroup = "new"; renameTitle = "" }, { shareSheet = true })
             }
             if (!isGeneral && pendingLists > 0.005) {
                 Text(
@@ -284,6 +283,7 @@ fun LedgerSection(ownerId: String) {
         // report #8). The GENERAL ledger keeps its heading + controls.
         if (isGeneral) {
             SectionHeader(t("lg.ungrouped"), right = {
+                LedgerTools(mine.isNotEmpty(), { renameGroup = "new"; renameTitle = "" }, { shareSheet = true })
                 IconBtn(if (ungroupedCollapsed) "chevron-down" else "chevron-up", { ungroupedCollapsed = !ungroupedCollapsed }, size = 40)
             })
         }
@@ -1043,6 +1043,15 @@ fun openPaymentSheet(
 
 /** "500.0" → "500"; keeps "12.5" — nicer Fill-remaining button behavior. */
 private fun trimNumCompat(v: Double): String = com.callmony.lib.numPlain(v)
+
+/* New group and share, beside whatever they act on. */
+@Composable
+private fun LedgerTools(canShare: Boolean, onGroup: () -> Unit, onShare: () -> Unit) {
+    Row {
+        IconBtn("folder-plus-outline", onGroup, size = 40)
+        if (canShare) IconBtn("share-variant-outline", onShare, size = 40)
+    }
+}
 
 @Composable
 private fun Stat(label: String, value: Double, modifier: Modifier = Modifier) {

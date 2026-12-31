@@ -4,6 +4,16 @@ All notable changes to callmony. Dates follow the git history; the APK for each 
 
 ---
 
+## v1.7.2 (versionCode 69): black and white look, new contact page and General (2026-12-31)
+
+- Colours are ink, white and greys. Green and red are kept for money and missed calls.
+- Recents: favorites fold away as the calls scroll and return at the top; a day's calls are one block without gaps; "They owe you" and "You owe them" are gone from the filters, the To receive and To pay cards filter instead; call filters are icons beside the day.
+- Contact page: large photo and name, a black Call button, one card with the balance and the last call.
+- General: a black card with the net, people in one card, one summary for income, expense and net.
+- Tab rows scroll to the chosen tab.
+
+---
+
 ## v1.7.1 (versionCode 68): borderless, new keypad and calculator, new font (2026-12-31)
 
 - Call cards, entry cards, notes, accounts, buttons and fields lose their outlines; a soft fill sets them off the white canvas.

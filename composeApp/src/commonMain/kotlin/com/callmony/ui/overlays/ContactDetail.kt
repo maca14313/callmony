@@ -221,33 +221,29 @@ fun ContactDetailOverlay(recordID: String, initialSeg: String? = null) {
         }
     }
 
+    val scroll = rememberScrollState()
+    // the bar takes the name over once the big one has scrolled away
+    val nameGone = with(androidx.compose.ui.platform.LocalDensity.current) { 124.dp.toPx() }
+    val named by remember(nameGone) { androidx.compose.runtime.derivedStateOf { scroll.value > nameGone } }
+    val numberLine = phone?.let { prettyPhone(it, countryCode) } ?: contact.company ?: t("cd.noPhone")
+    val lastCall = remember(contact, AppStore.state.systemCalls) {
+        val mine = contact.phones.map { normalizePhone(it.number, countryCode).replace(Regex("\\D"), "") }.toSet()
+        AppStore.state.systemCalls.filter { normalizePhone(it.number, countryCode).replace(Regex("\\D"), "") in mine }.maxByOrNull { it.date }
+    }
     Sheet(
-        title = displayName(contact),
-        subtitle = phone?.let { prettyPhone(it, countryCode) } ?: contact.company ?: t("cd.noPhone"),
+        title = if (named) displayName(contact) else "",
         onBack = pop,
-        onLongPressSubtitle = { copyNumber() },
-        // v1.6.36 (user report: "when the phone number under the contact
-        // name is clicked it should show the options of the phone numbers
-        // … just like the call btn icon bellow, and don't remove it old
-        // features") — tapping the NUMBER TEXT now opens the same
-        // choose-a-number sheet the Call button below opens (with its
-        // star/copy rows — even when the contact has just one number,
-        // matching the call button). The OLD features stay: the small call
-        // icon beside the number still DIALS directly (v1.6.18), and
-        // long-pressing the number still COPIES it.
-        onSubtitleTap = if (phone != null) ({ runAction("call") }) else null,
-        onSubtitleIconTap = if (phone != null) ({ Calls.placeCallWithToast(phone) }) else null,
-        avatar = { Avatar(contact, size = 34) },
+        avatar = if (named) ({ Avatar(contact, size = 34) }) else null,
         headerRight = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(34.dp, 38.dp).clickable { UiStore.open(Overlay.ContactEdit(recordID)) }, contentAlignment = Alignment.Center) {
-                    MdiIcon("pencil-outline", 20, C.sub)
+                Box(Modifier.size(42.dp).clip(CircleShape).clickable { UiStore.open(Overlay.ContactEdit(recordID)) }, contentAlignment = Alignment.Center) {
+                    MdiIcon("pencil-outline", 21, C.ink)
                 }
-                Box(Modifier.size(34.dp, 38.dp).clickable { toggleFav() }, contentAlignment = Alignment.Center) {
-                    MdiIcon(if (isFav) "star" else "star-outline", 20, if (isFav) Color(0xFFb97d10) else C.sub)
+                Box(Modifier.size(42.dp).clip(CircleShape).clickable { toggleFav() }, contentAlignment = Alignment.Center) {
+                    MdiIcon(if (isFav) "star" else "star-outline", 20, if (isFav) Color(0xFFb97d10) else C.ink)
                 }
-                Box(Modifier.size(30.dp, 38.dp).clickable { moreOpen = true }, contentAlignment = Alignment.Center) {
-                    MdiIcon("dots-vertical", 20, C.sub)
+                Box(Modifier.size(42.dp).clip(CircleShape).clickable { moreOpen = true }, contentAlignment = Alignment.Center) {
+                    MdiIcon("dots-vertical", 21, C.ink)
                 }
             }
         },
@@ -256,21 +252,74 @@ fun ContactDetailOverlay(recordID: String, initialSeg: String? = null) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(top = 4.dp, bottom = 32.dp),
+                .verticalScroll(scroll)
+                // the round + floats over the end of the page
+                .padding(bottom = 96.dp),
         ) {
-            // balance: one plain line, the amount in its own colour
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
+            // who it is
+            Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Avatar(contact, size = 84)
+                Text(
+                    displayName(contact), fontSize = 24.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold, color = C.ink,
+                    textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp),
+                )
+                // tap: every number · hold: copy
+                LongPressText(
+                    text = numberLine,
+                    onLong = { copyNumber() },
+                    onTap = if (phone != null) ({ runAction("call") }) else null,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+                if (phone != null && Calls.isBlocked(phone)) Box(Modifier.padding(top = 6.dp)) { Pill(t("cd.blocked"), "red") }
+            }
+            // what to do: calling is the one that stands out
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                scrollActions.forEachIndexed { i, (icon, label, run) ->
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (i == 0) C.brand else C.tile)
+                            .clickable { run() }
+                            .padding(vertical = 11.dp, horizontal = 3.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        MdiIcon(icon, 22, if (i == 0) C.onBrand else C.ink)
+                        com.callmony.ui.kit.FitText(label, 12, if (i == 0) C.onBrand else C.ink, FontWeight.Medium, minSize = 9)
+                    }
+                }
+            }
+            // where you two stand, and when you last spoke
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 10.dp, bottom = 6.dp)
+                    .clip(RoundedCornerShape(22.dp)).background(C.tile),
+            ) {
+                Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = if (lastCall == null) 14.dp else 8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         when {
-                            balance > 0.005 -> t("cd.theyOweYou")
-                            balance < -0.005 -> t("cd.youOweThem")
-                            else -> t("lg.net")
-                        },
-                        fontSize = F.tiny.sp, color = C.sub,
+                            balance > 0.005 -> MdiIcon("arrow-bottom-left", 15, C.green)
+                            balance < -0.005 -> MdiIcon("arrow-top-right", 15, C.red)
+                            else -> MdiIcon("scale-balance", 15, C.ink)
+                        }
+                        Text(
+                            when {
+                                balance > 0.005 -> t("cd.theyOweYou")
+                                balance < -0.005 -> t("cd.youOweThem")
+                                else -> t("lg.net")
+                            },
+                            fontSize = F.small.sp, color = C.sub, fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    if (AppStore.state.settings.hideBalances) Text("•••", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = C.faint)
+                    else com.callmony.ui.kit.FitText(
+                        money(kotlin.math.abs(balance)), 32,
+                        if (balance > 0.005) C.green else if (balance < -0.005) C.red else C.ink,
+                        modifier = Modifier.padding(top = 2.dp),
                     )
-                    com.callmony.ui.kit.BigMoney(kotlin.math.abs(balance) * if (balance < 0) -1 else 1, size = 28, colorize = true)
                     if (kotlin.math.abs(pendingLists) > 0.005) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             Text(t("lg.openLists"), fontSize = F.tiny.sp, color = C.sub)
@@ -278,29 +327,18 @@ fun ContactDetailOverlay(recordID: String, initialSeg: String? = null) {
                         }
                     }
                 }
-                if (phone != null && Calls.isBlocked(phone)) Pill(t("cd.blocked"), "red")
-                IconBtn("history", { seg = "info" }, size = 44, color = C.sub)
-            }
-            // quick actions
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 10.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                scrollActions.forEach { (icon, label, run) ->
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { run() }
-                            .padding(vertical = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Box(Modifier.size(44.dp).clip(CircleShape).background(C.chip), contentAlignment = Alignment.Center) {
-                            MdiIcon(icon, 20, C.brand)
-                        }
-                        com.callmony.ui.kit.FitText(label, F.tiny, C.ink, FontWeight.Medium, minSize = 10)
-                    }
+                if (lastCall != null) Row(
+                    Modifier.fillMaxWidth().clickable { seg = "info" }.padding(start = 16.dp, end = 12.dp, top = 9.dp, bottom = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val missed = lastCall.type == 3 || lastCall.type == 5 || lastCall.type == 6
+                    MdiIcon(if (missed) "phone-missed" else if (lastCall.type == 2) "phone-outgoing" else "phone-incoming", 16, if (missed) C.red else C.ink)
+                    Text(
+                        "${com.callmony.lib.dayGroup(lastCall.date)}, ${ft(lastCall.date)}" + if (lastCall.duration > 0) " · ${durationStr(lastCall.duration)}" else "",
+                        fontSize = F.small.sp, color = C.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                    )
+                    Text(t("cd.callHistory"), fontSize = F.tiny.sp, color = C.sub, maxLines = 1)
+                    MdiIcon("chevron-right", 18, C.sub)
                 }
             }
             Segmented(
@@ -415,7 +453,7 @@ fun ContactDetailOverlay(recordID: String, initialSeg: String? = null) {
                     buildList {
                         add(MoreTileSpec("phone", t("act.call"), C.brand) { moreOpen = false; runAction("call") })
                         add(MoreTileSpec("message-text-outline", t("act.sms"), C.brand) { moreOpen = false; runAction("sms") })
-                        add(MoreTileSpec("whatsapp", t("act.whatsapp"), Color(0xFF1faa53)) { moreOpen = false; runAction("whatsapp") })
+                        add(MoreTileSpec("whatsapp", t("act.whatsapp"), C.ink) { moreOpen = false; runAction("whatsapp") })
                         add(MoreTileSpec("send", t("act.telegram"), C.blue) { moreOpen = false; tgPicker = true })
                         add(MoreTileSpec("email-outline", t("act.email"), C.amber) { moreOpen = false; emailPicker = true })
                     },
@@ -429,7 +467,7 @@ fun ContactDetailOverlay(recordID: String, initialSeg: String? = null) {
                         dedupePhones().forEach { p ->
                             val digits = normalizePhone(p.number, countryCode).replace(Regex("\\D"), "")
                             if (digits.length >= 7) {
-                                add(MoreTileSpec("whatsapp", "WhatsApp", Color(0xFF1faa53)) { Messengers.waLink(p.number) })
+                                add(MoreTileSpec("whatsapp", "WhatsApp", C.ink) { Messengers.waLink(p.number) })
                                 add(MoreTileSpec("send", "Telegram", C.blue) { Messengers.tgLink(p.number) })
                             }
                         }
@@ -590,7 +628,7 @@ fun ContactInfo(
             contact.phones.forEach { p ->
                 if (normalizePhone(p.number, countryCode).count { it.isDigit() } >= 7) {
                     val pretty = prettyPhone(p.number, countryCode)
-                    InfoLine("whatsapp", "WhatsApp", pretty, tint = Color(0xFF1faa53), onPress = { Messengers.waLink(p.number) }) {
+                    InfoLine("whatsapp", "WhatsApp", pretty, tint = C.ink, onPress = { Messengers.waLink(p.number) }) {
                         MdiIcon("open-in-new", 18, C.faint)
                     }
                     InfoLine("send", "Telegram", pretty, tint = C.blue, onPress = { Messengers.tgLink(p.number) }) {

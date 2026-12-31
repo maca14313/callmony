@@ -472,6 +472,8 @@ fun CalculatorSheet() {
                         .weight(1f),
                     contentAlignment = Alignment.BottomEnd,
                 ) {
+                    // sums read left to right in every language
+                    com.callmony.ui.kit.LtrOnly {
                     Column(Modifier.fillMaxSize().padding(horizontal = 6.dp).padding(top = 12.dp, bottom = 4.dp)) {
                         // one line under the big number: the running result while
                         // typing, the sum that made it after "="
@@ -518,6 +520,7 @@ fun CalculatorSheet() {
                             }
                         }
                         sub()
+                    }
                     }
                 }
                 // v1.6.27 — the memory row ONLY inside the ADVANCED panel
