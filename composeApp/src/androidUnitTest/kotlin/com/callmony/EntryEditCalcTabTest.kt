@@ -425,8 +425,8 @@ class EntryEditCalcTabTest {
             rule.onAllNodesWithTag("calcTextField").fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(
-            "the Calculator tab must be gone (the form is deleted)",
-            0,
+            "only the bottom nav's own Calculator button may carry the word (the form tab is deleted)",
+            1,
             rule.onAllNodes(hasText(t("ee.tabCalc")) and hasClickAction()).fetchSemanticsNodes().size,
         )
         assertEquals(

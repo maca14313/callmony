@@ -66,7 +66,7 @@ object Db {
         } catch (_: Exception) { DEFAULT_SETTINGS }
         return PersistedData(
             contactX = readList(K.contactX) { json.decodeFromString(ContactX.serializer(), it) },
-            entries = readList(K.entries) { json.decodeFromString(LedgerEntry.serializer(), it) },
+            entries = readList(K.entries) { json.decodeFromString(LedgerEntry.serializer(), it) }.map(::repairEntryType),
             groups = readList(K.groups) { json.decodeFromString(LedgerGroup.serializer(), it) },
             lists = readList(K.lists) { json.decodeFromString(CalcList.serializer(), it) },
             notes = readList(K.notes) { json.decodeFromString(Note.serializer(), it) },
@@ -80,19 +80,21 @@ object Db {
 
     /** Read a JSON array of arbitrary elements with per-element fallback. */
     private fun <T> readList(key: String, decode: (String) -> T): List<T> {
-        val raw = readRaw(key) ?: return emptyList()
-        return try {
-            val arr = kotlinx.serialization.json.Json.parseToJsonElement(raw)
+        // an unreadable row falls back to its safety mirror — starting empty
+        // here would let the next save overwrite the last good copy
+        for (raw in listOf(Platform.kv.read(key), Platform.kv.read("$key~m"), Platform.kv.read(mirrorKey(key)))) {
+            if (raw == null) continue
+            val arr = try {
+                kotlinx.serialization.json.Json.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonArray
+            } catch (_: Exception) { null } ?: continue
             val out = mutableListOf<T>()
-            for (el in arr.jsonArrayOrEmpty()) {
+            for (el in arr) {
                 try { out.add(decode(el.toString())) } catch (_: Exception) { /* skip bad row */ }
             }
-            out
-        } catch (_: Exception) { emptyList() }
+            return out
+        }
+        return emptyList()
     }
-
-    private fun kotlinx.serialization.json.JsonElement.jsonArrayOrEmpty(): List<kotlinx.serialization.json.JsonElement> =
-        (this as? kotlinx.serialization.json.JsonArray)?.toList() ?: emptyList()
 
     fun saveContactX(v: List<ContactX>) = writeArr(K.contactX, v, ContactX.serializer())
     fun saveEntries(v: List<LedgerEntry>) = writeArr(K.entries, v, LedgerEntry.serializer())
@@ -191,25 +193,31 @@ object Backup {
         isLenient = true
     }
 
-    /** Full PersistedData JSON export (PIN excluded by design). */
+    /** Full PersistedData JSON export (PIN excluded by design). A running app
+     *  exports what is in memory: the disk copy can lag a queued save behind. */
     fun exportAll(): String {
-        val data = Db.loadAll()
+        val data = if (AppStore.state.hydrated) AppStore.snapshot() else Db.loadAll()
         return json.encodeToString(PersistedDataDto.serializer(), PersistedDataDto.from(data))
     }
 
     /** Parse a backup JSON into PersistedData (null when not valid). */
-    fun parse(text: String): PersistedData? = try {
-        json.decodeFromString(PersistedDataDto.serializer(), text).toData()
-    } catch (_: Exception) {
-        null
-    }
+    fun parse(text: String): PersistedData? = parseDto(text)?.toData()
+
+    private val DATA_KEYS = setOf(
+        "contactX", "entries", "groups", "lists", "notes", "reminders", "banks", "recents", "messages",
+    )
 
     /** Parse a backup JSON into its DTO — exportedAt included (v1.6.34:
      *  the auto-restore offer shows WHEN the found backup was taken).
      *  Same lenient settings as parse, so future backup shapes with new
      *  fields keep loading on this build. Null when not valid. */
     fun parseDto(text: String): PersistedDataDto? = try {
-        json.decodeFromString(PersistedDataDto.serializer(), text)
+        // every field has a default, so ANY json object would decode as an
+        // empty backup — and "erase and restore" with that wipes the phone
+        val el = json.parseToJsonElement(text.trim().removePrefix("\uFEFF"))
+        val obj = el as? kotlinx.serialization.json.JsonObject
+        if (obj == null || obj.keys.none { it in DATA_KEYS }) null
+        else json.decodeFromJsonElement(PersistedDataDto.serializer(), obj)
     } catch (_: Exception) {
         null
     }

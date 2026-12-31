@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -46,12 +47,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -518,22 +523,49 @@ fun Money(
     Text(text, fontSize = size.sp, fontWeight = weight, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
+/** One line that shrinks to fit instead of cutting a number off. */
+@Composable
+fun FitText(text: String, size: Int, color: Color, weight: FontWeight = FontWeight.Bold, minSize: Int = 13, modifier: Modifier = Modifier) {
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val family = appFontFamily()
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+        val max = constraints.maxWidth
+        val fit = remember(text, size, max) {
+            var s = size
+            while (s > minSize && measurer.measure(text, TextStyle(fontSize = s.sp, fontWeight = weight, fontFamily = family), maxLines = 1, softWrap = false).size.width > max) s--
+            s
+        }
+        Text(text, fontSize = fit.sp, fontWeight = weight, color = color, maxLines = 1, softWrap = false)
+    }
+}
+
+/** The headline amount of a screen; hidden with the rest of the balances. */
+@Composable
+fun BigMoney(value: Double, size: Int = F.hero, signed: Boolean = false, colorize: Boolean = false, currency: String? = null, modifier: Modifier = Modifier) {
+    val C = C()
+    if (AppStore.state.settings.hideBalances) {
+        Text("•••", fontSize = size.sp, fontWeight = FontWeight.Bold, color = C.faint, modifier = modifier)
+        return
+    }
+    val color = if (!colorize || abs(value) < 0.005) C.ink else if (value > 0) C.green else C.red
+    FitText(money(value, currency ?: AppStore.state.settings.currency, signed), size, color, modifier = modifier)
+}
+
 /* ---------------- avatar ---------------- */
 
 @Composable
 fun Avatar(contact: DeviceContact?, size: Int = 46, photo: String? = null) {
-    val palette = avatarColors(contact)
-    val (bg, fg) = parseHexPair(palette)
+    val C = C()
     Box(
         Modifier
             .size(size.dp)
             .clip(CircleShape)
-            .background(bg),
+            .background(C.brandSoft),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             initialsOf(contact),
-            color = fg,
+            color = C.ink,
             fontWeight = FontWeight.Bold,
             fontSize = maxOf(size * 0.36, 13.0).sp,
         )
@@ -564,12 +596,35 @@ fun parseHexColor(hex: String): Color {
 
 /* ---------------- buttons / chips / cards ---------------- */
 
+/** Pad keys dip a little under the finger. One short tween per press. */
+@Composable
+fun Modifier.keyDip(pressed: Boolean): Modifier {
+    val s by androidx.compose.animation.core.animateFloatAsState(
+        if (pressed) 0.93f else 1f, androidx.compose.animation.core.tween(if (pressed) 40 else 120),
+    )
+    return graphicsLayer { scaleX = s; scaleY = s }
+}
+
+/** Number pads read 1-2-3 in every language, right-to-left ones included. */
+@Composable
+fun LtrOnly(content: @Composable () -> Unit) {
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr,
+        content = content,
+    )
+}
+
+/** Icons that point along the reading direction. */
+private val DIRECTIONAL_ICONS = setOf("arrow-left", "arrow-right", "chevron-left", "chevron-right", "send")
+
 @Composable
 fun MdiIcon(name: String, size: Int, color: Color, modifier: Modifier = Modifier) {
+    val flip = name in DIRECTIONAL_ICONS &&
+        androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     androidx.compose.foundation.Image(
         imageVector = MdiIcons[name],
         contentDescription = name,
-        modifier = modifier.size(size.dp),
+        modifier = modifier.size(size.dp).then(if (flip) Modifier.graphicsLayer { scaleX = -1f } else Modifier),
         colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(color),
     )
 }
@@ -590,13 +645,15 @@ fun Btn(
     val bg = when (variant) {
         "primary" -> C.brand
         "danger" -> C.red
-        "secondary" -> C.card
+        "secondary" -> C.chip
         "soft" -> C.brandSoft
+        "dangerSoft" -> C.red.copy(alpha = 0.10f)
         else -> Color.Transparent
     }
     val fg = when (variant) {
         "primary", "danger" -> C.onBrand
         "soft" -> C.brand
+        "dangerSoft" -> C.red
         "secondary" -> C.ink
         else -> C.sub
     }
@@ -606,14 +663,13 @@ fun Btn(
             // v1.6.25 — flat design (user spec): the filled button keeps its
             // solid brand fill as the affordance; the v1.6.24 drop shadow is
             // gone — clean flat surfaces + subtle borders, no heavy shadows.
-            .then(if (variant == "secondary") Modifier.border(1.dp, C.line, shape) else Modifier)
             .clip(shape)
             .background(bg)
             .clickable(enabled = !off) { onPress() }
             // v1.6.17 — compact buttons (user request): less air, same tap target comfort
-            .padding(horizontal = if (small) 12.dp else 16.dp, vertical = if (small) 6.dp else 10.dp)
-            .heightIn(min = if (small) 34.dp else 44.dp),
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
+            .heightIn(min = if (small) 38.dp else 48.dp)
+            .padding(horizontal = if (small) 10.dp else 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (loading) {
@@ -671,72 +727,53 @@ fun Chip(
 ) {
     val C = C()
     val shape = RoundedCornerShape(999.dp)
-    val bg = if (active) (tint ?: C.brand) else C.chip
+    // selection is ink, actions are brand: a row of filters never competes
+    // with the button beside it
+    val bg = if (active) C.ink else C.chip
     val body: @Composable () -> Unit = {
         Row(
             Modifier
-                .then(if (!iconOnly) Modifier.border(1.dp, if (active) (tint ?: C.brand) else C.line, shape) else Modifier)
                 .background(bg, shape)
                 .padding(
-                    horizontal = when { iconOnly -> 6.dp; compact -> 9.dp; else -> 13.dp },
-                    vertical = when { iconOnly -> 4.dp; compact -> 4.dp; else -> 7.dp },
+                    horizontal = when { iconOnly -> 9.dp; compact -> 12.dp; else -> 14.dp },
                 )
-                .heightIn(min = if (compact) 28.dp else 36.dp),
+                .heightIn(min = if (compact) 32.dp else 36.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp),
         ) {
             if (icon != null) {
-                MdiIcon(icon, when { iconOnly -> 15; compact -> 13; else -> 15 }, if (active) C.onBrand else if (danger) C.red else (tint ?: C.sub))
+                MdiIcon(icon, when { iconOnly -> 15; compact -> 13; else -> 15 }, if (active) C.canvas else if (danger) C.red else C.sub)
             }
             if (!iconOnly) {
                 Text(
                     label,
-                    fontSize = if (compact) 12.sp else 14.sp,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                    color = if (active) C.onBrand else if (danger) C.red else (tint ?: C.ink),
+                    fontSize = if (compact) 13.sp else 14.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (active) C.canvas else if (danger) C.red else C.ink,
                     maxLines = 1,
                 )
             }
             if (count != null && count > 0) {
-                Box(
-                    Modifier
-                        .widthIn(min = if (compact || iconOnly) 16.dp else 20.dp)
-                        .height(if (compact || iconOnly) 16.dp else 20.dp)
-                        .clip(CircleShape)
-                        .background(if (active) C.onBrand else if (danger) C.red else C.brand),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        if (count > 9) "9+" else "$count",
-                        fontSize = if (compact || iconOnly) 11.sp else 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (active) (tint ?: C.brand) else Color.White,
-                        textAlign = TextAlign.Center,
-                    )
-                }
+                Text("$count", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (active) C.canvas else C.sub, maxLines = 1)
             }
         }
     }
     if (onPress != null) {
-        Box(Modifier.clickable { onPress() }) { body() }
+        Box(Modifier.clip(shape).clickable { onPress() }) { body() }
     } else body()
 }
 
 @Composable
 fun Card(modifier: Modifier = Modifier, onPress: (() -> Unit)? = null, children: @Composable () -> Unit) {
     val C = C()
-    // v1.6.25 — FLAT + BORDERED (redesign spec: "clean, flat surfaces and
-    // subtle borders over heavy shadows, neumorphism, gradients"). The
-    // v1.6.24 2dp shadow is gone; the hairline outline carries the layer.
-    // Radius/padding snapped to the 4dp system: 16dp corners, 12dp inset.
-    val shape = RoundedCornerShape(16.dp)
+    // flat and borderless: the soft tile fill carries the layer
+    val shape = RoundedCornerShape(18.dp)
     if (onPress != null) {
         Box(Modifier.clip(shape).clickable { onPress() }) {
             Column(
                 modifier
                     .clip(shape)
-                    .background(C.card)
-                    .border(1.dp, C.line, shape)
+                    .background(C.tile)
                     .padding(12.dp)
             ) { children() }
         }
@@ -744,8 +781,7 @@ fun Card(modifier: Modifier = Modifier, onPress: (() -> Unit)? = null, children:
         Column(
             modifier
                 .clip(shape)
-                .background(C.card)
-                .border(1.dp, C.line, shape)
+                .background(C.tile)
                 .padding(12.dp)
         ) { children() }
     }
@@ -804,7 +840,7 @@ fun EmptyState(
                     .background(C.brandSoft),
                 contentAlignment = Alignment.Center,
             ) { MdiIcon(icon, 30, C.brand) }
-            Text(title, fontSize = F.body.sp, fontWeight = FontWeight.Bold, color = C.ink, modifier = Modifier.padding(top = 12.dp))
+            Text(title, fontSize = F.body.sp, fontWeight = FontWeight.Bold, color = C.ink, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp))
             if (!hint.isNullOrEmpty()) {
                 Text(hint, fontSize = F.small.sp, color = C.sub, modifier = Modifier.padding(top = 4.dp), textAlign = TextAlign.Center, lineHeight = 20.sp)
             }
@@ -833,17 +869,34 @@ fun Segmented(
     value: String,
     iconOf: ((String) -> String)? = null,
     tintOf: ((String) -> Color?)? = null,
+    /** Side inset that scrolls with the chips (edge-to-edge rows). */
+    inset: Dp = 0.dp,
     onChange: (String) -> Unit,
 ) {
+    val scroll = androidx.compose.foundation.rememberScrollState()
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    // the chosen tab is always in sight, also when something else chose it
+    var spot by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var width by remember { mutableStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(value, spot == null, width) {
+        val r = spot ?: return@LaunchedEffect
+        // scrolling counts from the reading side, positions from the left
+        val from = if (rtl) scroll.maxValue + width - r.right else r.left
+        if (from < scroll.value || from + r.width > scroll.value + width) {
+            scroll.animateScrollTo((from + r.width / 2f - width / 2f).toInt().coerceAtLeast(0))
+        }
+    }
     Row(
         Modifier
-            .padding(top = 5.dp, bottom = 5.dp)
-            .horizontalScrollCompat(),
+            .fillMaxWidth()
+            .onSizeChanged { width = it.width }
+            .horizontalScroll(scroll)
+            .padding(horizontal = inset, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         for ((key, label, count) in options) {
-            Chip(
+            Box(if (value == key) Modifier.onGloballyPositioned { spot = it.boundsInParent() } else Modifier) { Chip(
                 label = label,
                 active = value == key,
                 count = count,
@@ -851,15 +904,9 @@ fun Segmented(
                 onPress = { onChange(key) },
                 icon = iconOf?.invoke(key),
                 tint = tintOf?.invoke(key),
-            )
+            ) }
         }
     }
-}
-
-@Composable
-private fun Modifier.horizontalScrollCompat(): Modifier {
-    val state = androidx.compose.foundation.rememberScrollState()
-    return this.horizontalScroll(state)
 }
 
 /** v1.6.17 — live countdown to (or past) a due moment, e.g. "in 2h 15m"
@@ -897,6 +944,7 @@ fun Field(
     right: @Composable (() -> Unit)? = null,
     autoFocus: Boolean = false,
     onSubmit: (() -> Unit)? = null,
+    minLines: Int = 1,
     modifier: Modifier = Modifier,
 ) {
     val C = C()
@@ -917,7 +965,6 @@ fun Field(
                 // it) holds focus (user report: "need a ring colour on the
                 // inputs when they are active").
                 .focusRing()
-                .border(1.dp, C.line, RoundedCornerShape(14.dp))
                 .background(C.inputBg, RoundedCornerShape(14.dp))
                 .padding(horizontal = 14.dp)
                 .heightIn(min = 48.dp),
@@ -926,10 +973,10 @@ fun Field(
             BasicTextField(
                 value = value,
                 onValueChange = onChangeText,
-                textStyle = TextStyle(fontSize = F.body.sp, color = C.ink),
+                textStyle = TextStyle(fontSize = F.body.sp, color = C.ink, fontFamily = appFontFamily()),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = when (keyboardType) {
-                        "numeric" -> KeyboardType.Number
+                        "numeric", "number-pad" -> KeyboardType.Number
                         "phone-pad" -> KeyboardType.Phone
                         "email-address" -> KeyboardType.Email
                         "decimal-pad" -> KeyboardType.Decimal
@@ -937,17 +984,21 @@ fun Field(
                     },
                 ),
                 singleLine = !multiline,
+                minLines = minLines,
+                keyboardActions = if (onSubmit != null) KeyboardActions(onAny = { onSubmit() }) else KeyboardActions.Default,
                 cursorBrush = SolidColor(C.brand),
                 modifier = Modifier
                     .weight(1f)
                     .padding(vertical = if (multiline) 10.dp else 0.dp),
                 decorationBox = { inner ->
-                    if (value.isEmpty() && !placeholder.isNullOrEmpty()) {
-                        Row {
-                            Text(placeholder, fontSize = F.body.sp, color = C.faint)
+                    // inner() must always be composed: leaving it out while the
+                    // field is empty took the caret and long-press Paste with it
+                    Box(contentAlignment = if (multiline) Alignment.TopStart else Alignment.CenterStart) {
+                        if (value.isEmpty() && !placeholder.isNullOrEmpty()) {
+                            Text(placeholder, fontSize = F.body.sp, color = C.faint, maxLines = if (multiline) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
                         }
-                        Box {}
-                    } else inner()
+                        inner()
+                    }
                 },
             )
             right?.invoke()
@@ -988,10 +1039,9 @@ fun PickerField(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .border(1.dp, C.line, RoundedCornerShape(14.dp))
                 .background(C.inputBg, RoundedCornerShape(14.dp))
                 .clickable { onPress() }
-                .padding(horizontal = 14.dp)
+                .padding(horizontal = 12.dp)
                 .heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -999,14 +1049,13 @@ fun PickerField(
             if (icon != null) MdiIcon(icon, 17, C.brand)
             Text(
                 value,
-                fontSize = F.body.sp,
+                fontSize = 15.sp,
                 color = C.ink,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            MdiIcon("chevron-down", 18, C.faint)
         }
     }
 }
@@ -1043,6 +1092,109 @@ fun Pill(
 fun Spinner(size: Int = 22) {
     val C = C()
     CircularProgressIndicator(modifier = Modifier.size(size.dp), strokeWidth = 2.dp, color = C.brand)
+}
+
+/* ---------------- shared rows ---------------- */
+
+/** One line of an action sheet: icon, label, optional hint. */
+@Composable
+fun MenuRow(icon: String, label: String, hint: String? = null, danger: Boolean = false, onPress: () -> Unit) {
+    val C = C()
+    val tone = if (danger) C.red else C.ink
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onPress() }
+            .padding(horizontal = 8.dp)
+            .heightIn(min = 52.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        MdiIcon(icon, 22, if (danger) C.red else C.sub)
+        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+            Text(label, fontSize = F.body.sp, fontWeight = FontWeight.Medium, color = tone)
+            if (!hint.isNullOrEmpty()) Text(hint, fontSize = F.tiny.sp, color = C.sub)
+        }
+    }
+}
+
+@Composable
+fun Toggle(checked: Boolean, onChange: (Boolean) -> Unit) {
+    val C = C()
+    Box(
+        Modifier
+            .size(46.dp, 28.dp)
+            .clip(CircleShape)
+            .background(if (checked) C.brand else C.track)
+            .clickable { onChange(!checked) },
+        contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+    ) {
+        Box(Modifier.padding(horizontal = 3.dp).size(22.dp).clip(CircleShape).background(Color.White))
+    }
+}
+
+/** The whole line toggles, not just the little switch. */
+@Composable
+fun ToggleRow(label: String, checked: Boolean, hint: String? = null, onChange: (Boolean) -> Unit) {
+    val C = C()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onChange(!checked) }
+            .heightIn(min = 48.dp)
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, fontSize = F.small.sp, fontWeight = FontWeight.Medium, color = C.ink)
+            if (!hint.isNullOrEmpty()) Text(hint, fontSize = F.tiny.sp, color = C.sub)
+        }
+        Toggle(checked, onChange)
+    }
+}
+
+/** Settings line: icon, label, current value, chevron. */
+@Composable
+fun SettingRow(icon: String, label: String, value: String? = null, hint: String? = null, danger: Boolean = false, onPress: () -> Unit) {
+    val C = C()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onPress() }
+            .heightIn(min = 54.dp)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        MdiIcon(icon, 22, if (danger) C.red else C.sub)
+        Column(Modifier.weight(1f)) {
+            Text(label, fontSize = F.body.sp, color = if (danger) C.red else C.ink)
+            if (!hint.isNullOrEmpty()) Text(hint, fontSize = F.tiny.sp, color = C.sub)
+        }
+        if (value != null) Text(value, fontSize = F.small.sp, color = C.sub, maxLines = 1)
+        if (!danger) MdiIcon("chevron-right", 20, C.faint)
+    }
+}
+
+/** Small heading above a group of rows or a set of chips. */
+@Composable
+fun GroupTitle(text: String, modifier: Modifier = Modifier) {
+    Text(text, fontSize = F.tiny.sp, fontWeight = FontWeight.SemiBold, color = C().sub, modifier = modifier.padding(top = 16.dp, bottom = 6.dp))
+}
+
+/** Opens the native date picker on [current] ("YYYY-MM-DD") and returns the
+ *  same shape. */
+fun pickIsoDate(current: String?, onPick: (String) -> Unit) {
+    val p = current?.split("-")?.mapNotNull { it.toIntOrNull() }
+    val start = if (p?.size == 3) com.callmony.lib.KmpDate(p[0], p[1] - 1, p[2], 12, 0, 0).time() else com.callmony.lib.now()
+    com.callmony.platform.NativeDateTime.pickDate(epochMillis = start, onPick = { epoch ->
+        val d = com.callmony.lib.dateOf(epoch)
+        onPick("${d.year}-${(d.month0 + 1).toString().padStart(2, '0')}-${d.day.toString().padStart(2, '0')}")
+    })
 }
 
 /** helper — contact name fallback */

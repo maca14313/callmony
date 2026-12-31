@@ -120,7 +120,7 @@ fun ContactPicker(
                 value = query,
                 onValueChange = { query = it },
                 singleLine = true,
-                textStyle = TextStyle(fontSize = 16.sp, color = C.ink),
+                textStyle = TextStyle(fontSize = 16.sp, color = C.ink, fontFamily = com.callmony.ui.kit.appFontFamily()),
                 cursorBrush = SolidColor(C.brand),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                 modifier = Modifier.weight(1f),
@@ -141,8 +141,8 @@ fun ContactPicker(
             if (results.isEmpty()) {
                 EmptyState(
                     icon = "account-search-outline",
-                    title = if (query.isBlank()) t("cd.noContactsYet") else t("sr.noResultsFor"),
-                    hint = if (query.isBlank()) t("cd.noContactsHint") else query,
+                    title = if (query.isBlank()) t("cd.noContactsYet") else t("sr.noResultsFor", mapOf("q" to query)),
+                    hint = if (query.isBlank()) t("cd.noContactsHint") else null,
                 )
             } else {
                 LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) { // v1.6.26: inset handled by the app nav below

@@ -4,11 +4,20 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Text
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.AbsoluteAlignment
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,7 +35,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
-import com.callmony.ui.kit.C
 import com.callmony.ui.kit.MdiIcon
 import kotlinx.coroutines.launch
 
@@ -56,7 +64,6 @@ fun SwipeRow(
     modifier: Modifier = Modifier,
     row: @Composable () -> Unit,
 ) {
-    val C = C()
     val scope = rememberCoroutineScope()
     val x = remember(key) { Animatable(0f) }
     var openSide by remember(key) { mutableStateOf(0) } // -1 left-open, 1 right-open, 0 closed
@@ -65,70 +72,58 @@ fun SwipeRow(
     val maxLeft = if (left.isNotEmpty()) actionW * left.size * density.density else 0f
     val maxRight = if (right.isNotEmpty()) actionW * right.size * density.density else 0f
 
-    // another row opening closes this one (single-open list behavior)
-    LaunchedEffect(SwipeBus.token) {
-        if (SwipeBus.openKey != null && SwipeBus.openKey != key && x.value != 0f) {
-            scope.launch { x.animateTo(0f, tween(160)) }
+    // another row was swiped open: this one closes
+    val openKey = SwipeBus.openKey
+    LaunchedEffect(openKey) {
+        if (openKey != key && openSide != 0) {
             openSide = 0
+            x.animateTo(0f, tween(160))
         }
     }
 
+    // which side is uncovered; derived, so a drag only recomposes on a change
+    val shown by remember(key) { derivedStateOf { if (x.value > 0f) 1 else if (x.value < 0f) -1 else 0 } }
+
+    fun close() {
+        openSide = 0
+        SwipeBus.openKey = null
+        scope.launch { x.animateTo(0f, tween(160)) }
+    }
+
     Box(modifier.fillMaxWidth()) {
-        // underlay — actions revealed while dragging
-        Row(Modifier.matchParentSize()) {
-            if (left.isNotEmpty()) {
-                Row(Modifier.fillMaxHeight()) {
-                    left.forEach { a ->
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .padding(horizontal = 3.dp, vertical = 2.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(a.color)
-                                .pointerInput(a) {
-                                    detectTapGestures {
-                                        a.onPress()
-                                        scope.launch { x.animateTo(0f, tween(160)) }
-                                        openSide = 0
-                                        SwipeBus.openKey = null
-                                    }
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) { MdiIcon(a.icon, 20, Color.White) }
-                    }
-                }
-            }
-            // v1.6.30 — canvas, not card: the call cards are FLAT rows now
-            // (no fill, no border — see the lighter-card work in
-            // RecentsScreen), so the underlay behind a displaced row must
-            // read as the page itself, not as a grey card sliding out.
-            Box(Modifier.weight(1f).fillMaxHeight().background(C.canvas))
-            if (right.isNotEmpty()) {
-                Row(Modifier.fillMaxHeight()) {
-                    right.forEach { a ->
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .padding(horizontal = 3.dp, vertical = 2.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(a.color)
-                                .pointerInput(a) {
-                                    detectTapGestures {
-                                        a.onPress()
-                                        scope.launch { x.animateTo(0f, tween(160)) }
-                                        openSide = 0
-                                        SwipeBus.openKey = null
-                                    }
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) { MdiIcon(a.icon, 20, Color.White) }
+        // the actions sit behind the row, each side pinned to its own edge and
+        // composed only while that side is showing
+        if (shown != 0) Box(Modifier.matchParentSize()) {
+            val side = if (shown > 0) left else right
+            Row(
+                Modifier
+                    .align(if (shown > 0) AbsoluteAlignment.CenterLeft else AbsoluteAlignment.CenterRight)
+                    .width((actionW * side.size).dp)
+                    .fillMaxHeight(),
+            ) {
+                side.forEach { a ->
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .padding(horizontal = 3.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(a.color)
+                            .clickable { a.onPress(); close() }
+                            .testTag("swipeAction:${a.icon}"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        MdiIcon(a.icon, 20, Color.White)
+                        Text(
+                            a.label, fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
                     }
                 }
             }
         }
-        // the row itself, translated by the swipe
         Box(
             Modifier
                 .graphicsLayer { translationX = x.value }
@@ -143,7 +138,6 @@ fun SwipeRow(
                             }
                             openSide = if (target > 0) -1 else if (target < 0) 1 else 0
                             SwipeBus.openKey = if (openSide != 0) key else null
-                            SwipeBus.token++
                             scope.launch { x.animateTo(target, tween(160)) }
                         },
                         onDragCancel = {
@@ -179,6 +173,5 @@ fun SwipeRow(
 
 /** Only one swipe row open at a time. */
 object SwipeBus {
-    var openKey: Any? = null
-    var token: Int = 0
+    var openKey: Any? by mutableStateOf(null)
 }

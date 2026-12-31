@@ -24,6 +24,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.State
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -32,7 +39,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -138,11 +144,11 @@ fun Sheet(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 6.dp, vertical = 2.dp)
-                .height(48.dp),
+                .height(52.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            IconBtn("arrow-left", onBack, size = 40)
+            IconBtn("arrow-left", onBack, size = 44, color = C.ink)
             if (avatar != null) {
                 Box(Modifier.padding(start = 2.dp)) { avatar() }
             }
@@ -150,7 +156,7 @@ fun Sheet(
                 Text(
                     title,
                     fontSize = F.h2.sp,
-                    fontWeight = FontWeight.ExtraBold,
+                    fontWeight = FontWeight.Bold,
                     color = C.ink,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -279,6 +285,56 @@ fun BottomSheet(
     headerRight: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
+    val body: @Composable () -> Unit = {
+        BottomSheetBody(title, onClose, maxHeightPct, noScroll, headerRight, content)
+    }
+    if (SheetPortal.hosts == 0 || LocalInSheetHost.current) {
+        body()
+        return
+    }
+    val latest = rememberUpdatedState(body)
+    DisposableEffect(Unit) {
+        val entry = SheetPortal.Entry(latest)
+        SheetPortal.stack.add(entry)
+        onDispose { SheetPortal.stack.remove(entry) }
+    }
+}
+
+/* A sheet asked for from inside a scrolling page (the ledger, lists or
+   reminders sections) has no screen edge to pin to: it used to be laid out
+   inline, at the end of the page. Every BottomSheet therefore renders in the
+   shell's root slot, wherever it was declared. Without a shell (previews,
+   component tests) it falls back to rendering in place. */
+object SheetPortal {
+    class Entry(val content: State<@Composable () -> Unit>)
+
+    val stack = mutableStateListOf<Entry>()
+    var hosts by mutableIntStateOf(0)
+}
+
+internal val LocalInSheetHost = compositionLocalOf { false }
+
+@Composable
+fun SheetPortalHost() {
+    DisposableEffect(Unit) {
+        SheetPortal.hosts++
+        onDispose { SheetPortal.hosts-- }
+    }
+    CompositionLocalProvider(LocalInSheetHost provides true) {
+        for (e in SheetPortal.stack.toList()) key(e) { e.content.value() }
+        com.callmony.ui.kit.HostSheetsHost()
+    }
+}
+
+@Composable
+private fun BottomSheetBody(
+    title: String?,
+    onClose: () -> Unit,
+    maxHeightPct: Float,
+    noScroll: Boolean,
+    headerRight: (@Composable () -> Unit)?,
+    content: @Composable () -> Unit,
+) {
     val C = C()
     // v1.6.15: the native back button closes the bottom sheet first
     com.callmony.ui.kit.AppBackHandler(enabled = true) { onClose() }
@@ -302,7 +358,6 @@ fun BottomSheet(
                 ) {}
                 // v1.6.25 — flat spec: a modest 6dp lift (was 10dp) — the
                 // sheet floats over the scrim without a heavy shadow.
-                .shadow(6.dp, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                 .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                 .background(C.card)
                 // v1.6.35 — IME LIFT: a bottom sheet carrying a text input
@@ -345,13 +400,13 @@ fun BottomSheet(
                     Text(
                         title,
                         fontSize = F.h2.sp,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontWeight = FontWeight.Bold,
                         color = C.ink,
                         modifier = Modifier.weight(1f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (headerRight != null) headerRight() else IconBtn("close", onClose, size = 36)
+                    if (headerRight != null) headerRight() else IconBtn("close", onClose, size = 40)
                 }
             }
             Box(Modifier.weight(1f, fill = false).heightIn(max = (maxHeightPct * 760).dp)) {

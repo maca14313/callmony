@@ -4,6 +4,46 @@ All notable changes to callmony. Dates follow the git history; the APK for each 
 
 ---
 
+## v1.7.2 (versionCode 69): black and white look, new contact page and General (2026-12-31)
+
+- Colours are ink, white and greys. Green and red are kept for money and missed calls.
+- Recents: favorites fold away as the calls scroll and return at the top; a day's calls are one block without gaps; "They owe you" and "You owe them" are gone from the filters, the To receive and To pay cards filter instead; call filters are icons beside the day.
+- Contact page: large photo and name, a black Call button, one card with the balance and the last call.
+- General: a black card with the net, people in one card, one summary for income, expense and net.
+- Tab rows scroll to the chosen tab.
+
+---
+
+## v1.7.1 (versionCode 68): borderless, new keypad and calculator, new font (2026-12-31)
+
+- Call cards, entry cards, notes, accounts, buttons and fields lose their outlines; a soft fill sets them off the white canvas.
+- Keypad: round keys, a larger centred number, and a wide Call button between message and save.
+- Calculator: round keys, larger digits and display, one accent for operators.
+- Figtree (SIL Open Font License) is used across the whole app, the calculation canvas included.
+- Fixed: General income saved by 1.6.51 and earlier was stored with its type and kind swapped, so it counted as money out and was missing from the Income and Expense totals. Those entries are put right when the app loads them or restores a backup.
+- Calculator: the running result sits directly under the sum.
+
+---
+
+## v1.7.0 (versionCode 67): every feature checked and fixed, UI redrawn (2026-12-30)
+
+### Fixed
+- Reminders: ticking a repeating reminder moves it to its next date instead of ending or skipping it; missed repeats are re-armed; snooze and early alerts are kept.
+- Backup: restore from file works again (the picker activity used to be closed before the file arrived); restore can merge or replace, and never touches this phone's PIN.
+- Merging contacts moves entries, lists, notes, reminders, accounts, socials and speed dial to the kept contact.
+- Lists: ticking items and "mark all paid" respect discount, tax and extra charges.
+- Typed amounts accept thousands separators; the calculator handles unary minus, percent and continuing after an error.
+- PIN: change flow, mismatch restart, and a 30 second pause after five wrong tries.
+- Phone matching works across local and international formats; every screen computes balances the same way.
+- Favourite number, social links, birthday reminders, vCard/CSV export and shared statements corrected.
+
+### Changed
+- White canvas, neutral greys and one accent colour, in light and dark.
+- Navigation has labels; Recents has one filter row; General, contact, ledger, lists, reminders, notes, accounts, speed dial, settings and onboarding are redrawn.
+- Arabic mirrors the whole app right to left, with amounts and phone numbers in their proper order.
+
+---
+
 ## v1.6.51 ROLLBACK (versionCode 66) — "go back to v1.6.51, forget about the ui shit, just go back v1.6.51": the Light Glass redesign tree (v1.6.52 + v1.6.53 + v1.6.54) abandoned wholesale, the app returned to the ANR-report round exactly (2026-11-22)
 
 User request (verbatim log: `sandbox/chat-logs/2026-11-22-c-v1.6.51-rollback.md`): "go back to v1.6.51, forget about the ui shit, just go back v1.6.51, . ## cheeck the github and at the end commit to the github, even the .tar build file and i want Releases."

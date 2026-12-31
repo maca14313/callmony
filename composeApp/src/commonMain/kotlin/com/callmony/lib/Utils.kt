@@ -1,5 +1,6 @@
 package com.callmony.lib
 
+import kotlin.math.roundToLong
 import com.callmony.model.AVATAR_PALETTE
 import com.callmony.model.CURRENCIES
 import com.callmony.model.DeviceContact
@@ -13,7 +14,7 @@ import kotlin.math.pow
    React Native edition's src/lib/utils.ts. */
 
 /** The app's version (kept in sync with composeApp/build.gradle.kts). */
-const val APP_VERSION = "v1.6.17"
+const val APP_VERSION = "v1.7.1"
 
 private val RNG = kotlin.random.Random.Default
 
@@ -101,12 +102,17 @@ fun moneyNumber(n: Double): String = numberStr(n)
  *  the calculator's canvas header — re-renders every amount in the app
  *  the same frame. Callers that pass an explicit currency (list/bank
  *  rows with their own) are untouched. */
+/** Amounts and phone numbers keep their own left-to-right order inside
+ *  right-to-left text ("+251 911…" must not turn into "911… 251+"). */
+fun ltr(s: String): String =
+    if (com.callmony.i18n.isRTL(AppStore.state.settings.language)) "\u2066$s\u2069" else s
+
 fun money(n: Double, currency: String? = null, signed: Boolean = false): String {
     val cur = currency ?: AppStore.state.settings.currency
     val sym = currencySymbol(cur)
     val body = "${numberStr(n)} $sym"
-    if (signed && n != 0.0) return "${if (n > 0) "+" else "−"}$body"
-    return if (n < 0) "−$body" else body
+    if (signed && n != 0.0) return ltr("${if (n > 0) "+" else "−"}$body")
+    return ltr(if (n < 0) "−$body" else body)
 }
 
 fun compactMoney(n: Double, currency: String? = null, signed: Boolean = false): String {
@@ -115,7 +121,7 @@ fun compactMoney(n: Double, currency: String? = null, signed: Boolean = false): 
     if (absV >= 100000) {
         val v = if (absV >= 1000000) fmtFixed(absV / 1000000, 1) + "M" else fmtFixed(absV / 1000, 0) + "K"
         val sign = if (signed && n != 0.0) { if (n > 0) "+" else "−" } else if (n < 0) "−" else ""
-        return "$sign$v ${currencySymbol(cur)}"
+        return ltr("$sign$v ${currencySymbol(cur)}")
     }
     return money(n, cur, signed)
 }
@@ -127,6 +133,13 @@ object DateNames {
     var weekdays = listOf("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")
     var today = "Today"
     var yesterday = "Yesterday"
+}
+
+/** Month names in the CURRENT language: a date drawn before any other text
+ *  after a language switch must not keep the previous language's month. */
+private fun monthNames(): List<String> {
+    com.callmony.i18n.syncDateNames()
+    return DateNames.months
 }
 
 fun setDateNames(months: List<String>, weekdays: List<String>, today: String, yesterday: String) {
@@ -230,22 +243,22 @@ private fun parseYmd(s: String): KmpDate? {
 
 fun fd(date: String): String {
     val d = parseYmd(date) ?: return date
-    return "${DateNames.months[d.month0]} ${d.day}, ${d.year}"
+    return "${monthNames()[d.month0]} ${d.day}, ${d.year}"
 }
 
 fun fdShort(date: String): String {
     val d = parseYmd(date) ?: return date
-    return "${DateNames.months[d.month0]} ${d.day}"
+    return "${monthNames()[d.month0]} ${d.day}"
 }
 
 fun fdEpoch(epoch: Long): String {
     val d = dateOf(epoch)
-    return "${DateNames.months[d.month0]} ${d.day}, ${d.year}"
+    return "${monthNames()[d.month0]} ${d.day}, ${d.year}"
 }
 
 fun fdShortEpoch(epoch: Long): String {
     val d = dateOf(epoch)
-    return "${DateNames.months[d.month0]} ${d.day}"
+    return "${monthNames()[d.month0]} ${d.day}"
 }
 
 /** v1.6.17 — the app-wide clock format: the user picks 12 h (AM/PM) or
@@ -261,7 +274,7 @@ fun ft(epoch: Long): String {
         val h = d.hour
         val ampm = if (h < 12) "AM" else "PM"
         val h12 = if (h % 12 == 0) 12 else h % 12
-        "$h12:${d.minute.toString().padStart(2, '0')} $ampm"
+        ltr("$h12:${d.minute.toString().padStart(2, '0')} $ampm")
     }
 }
 
@@ -293,13 +306,13 @@ fun timeLeftStr(dueAt: Long, nowMs: Long = now()): String {
 /* v1.6.8 — the Recents day headers show ONLY "Mon D" (e.g. "Oct 24"). */
 fun dayGroup(epoch: Long): String {
     val d = dateOf(epoch)
-    return "${DateNames.months[d.month0]} ${d.day}"
+    return "${monthNames()[d.month0]} ${d.day}"
 }
 
 fun relTime(epoch: Long): String {
     val diff = platformClockMillis() - epoch
     val m = floor(diff / 60000.0).toInt()
-    if (m < 1) return "·"
+    if (m < 1) return t("rm.now")
     if (m < 60) return "${m}m"
     val h = m / 60
     if (h < 24) return "${h}h"
@@ -321,6 +334,38 @@ fun clockStr(secs: Int): String {
     val s = secs % 60
     return "${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}"
 }
+
+/** 09:00 on the next birthday for "1990-05-17" or "--05-17"; null if unreadable. */
+fun nextBirthdayAt(birthday: String, from: Long = now()): Long? {
+    val p = birthday.removePrefix("--").split("-")
+    val m = p.getOrNull(p.size - 2)?.toIntOrNull() ?: return null
+    val d = p.lastOrNull()?.toIntOrNull() ?: return null
+    if (m !in 1..12 || d !in 1..31) return null
+    val year = dateOf(from).year
+    return listOf(year, year + 1).map { KmpDate(it, m - 1, d, 9, 0, 0).time() }.firstOrNull { it > from }
+}
+
+/* ---------------- typed numbers ---------------- */
+
+private val THOUSANDS_RE = Regex("^[-−]?[1-9]\\d{0,2}(,\\d{3})+(\\.\\d*)?$")
+
+/** One typed number → plain "1234.5" text. "1,500" and "1,250,000.50" are
+ *  thousands separators; a lone "1,5" / "0,250" is a decimal comma. */
+fun plainNumber(s: String): String =
+    if (THOUSANDS_RE.matches(s)) s.replace(",", "") else s.replace(',', '.')
+
+/** 2.0 → "2", 2.50 → "2.5": for fields and quantities, never "1.0" or "1.0E7". */
+fun numPlain(v: Double): String {
+    if (!v.isFinite()) return "0"
+    val neg = v < 0
+    val scaled = (kotlin.math.abs(v) * 10_000).roundToLong()
+    val frac = (scaled % 10_000).toString().padStart(4, '0').trimEnd('0')
+    return (if (neg && scaled != 0L) "-" else "") + (scaled / 10_000) + (if (frac.isEmpty()) "" else ".$frac")
+}
+
+/** Parse an amount the user typed in any field; null when it isn't one. */
+fun parseAmount(s: String): Double? =
+    plainNumber(latinizeDigits(s).filter { !it.isWhitespace() }).toDoubleOrNull()?.takeIf { it.isFinite() }
 
 /* ---------------- phones ---------------- */
 
@@ -345,11 +390,19 @@ fun normalizePhone(raw: String, countryCode: String = "ET"): String {
     }
     if (n.contains("*") || n.contains("#")) return n.replace(Regex("\\D"), "")
     val cc = DIAL_CODES[countryCode] ?: "251"
-    if (n.startsWith("0")) n = n.substring(1)
+    if (n.startsWith("0")) return cc + n.substring(1)
+    // already international, just typed without the "+" ("251912345678")
+    if (n.startsWith(cc) && n.length - cc.length >= 9) return n
     return "$cc$n"
 }
 
 /** NATIONAL significant digits — country code AND trunk zero removed. */
+/** The same number written two ways ("0911…" and "+251 911…") is one number. */
+fun samePhone(a: String, b: String, countryCode: String = "ET"): Boolean {
+    val x = normalizePhone(a, countryCode)
+    return x.isNotEmpty() && x == normalizePhone(b, countryCode)
+}
+
 fun nationalDigits(rawOrDigits: String, countryCode: String = "ET"): String {
     val norm = normalizePhone(rawOrDigits, countryCode).replace(Regex("\\D"), "")
     if (norm.isEmpty()) return ""
@@ -364,10 +417,10 @@ fun prettyPhone(raw: String, countryCode: String = "ET"): String {
     val digits = normalizePhone(raw, countryCode)
     if (digits.replaceFirst(Regex("^0+"), "").length < 3) return raw
     if (digits.startsWith("251") && digits.length >= 12) {
-        return "+251 ${digits.substring(3, 6)} ${digits.substring(6, 9)} ${digits.substring(9)}"
+        return ltr("+251 ${digits.substring(3, 6)} ${digits.substring(6, 9)} ${digits.substring(9)}")
     }
     if (digits.length > 8) {
-        return "+${digits.substring(0, digits.length - 8)} ${digits.substring(digits.length - 8, digits.length - 4)} ${digits.substring(digits.length - 4)}"
+        return ltr("+${digits.substring(0, digits.length - 8)} ${digits.substring(digits.length - 8, digits.length - 4)} ${digits.substring(digits.length - 4)}")
     }
     return raw
 }

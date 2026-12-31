@@ -44,7 +44,6 @@ import com.callmony.i18n.t
 import com.callmony.lib.AppStore
 import com.callmony.model.COUNTRY_CODES
 import com.callmony.model.CURRENCIES
-import com.callmony.lib.Overlay
 import com.callmony.lib.UiStore
 import com.callmony.lib.exportContactsCsv
 import com.callmony.lib.exportContactsVcard
@@ -52,20 +51,22 @@ import com.callmony.lib.exportTransactionsCsv
 import com.callmony.lib.hashPin
 import com.callmony.lib.now
 import com.callmony.ui.components.BottomSheet
-import com.callmony.ui.components.PressableRow
+import com.callmony.platform.Platform
 import com.callmony.theme.F
+import com.callmony.ui.components.PickOption
+import com.callmony.ui.components.PickSheet
 import com.callmony.ui.components.Sheet
 import com.callmony.ui.kit.Btn
 import com.callmony.ui.kit.C
-import com.callmony.ui.kit.Chip
 import com.callmony.ui.kit.Confirm
 import com.callmony.ui.kit.Field
+import com.callmony.ui.kit.GroupTitle
 import com.callmony.ui.kit.MdiIcon
-import com.callmony.ui.kit.Pill
+import com.callmony.ui.kit.SettingRow
+import com.callmony.ui.kit.ToggleRow
 import com.callmony.ui.kit.Segmented
 import com.callmony.ui.kit.Toasts
 import com.callmony.ui.kit.vibrate
-import com.callmony.ui.components.ScrollRow
 
 /* SettingsOverlay + LockScreen + PinFlow. Port of src/overlays/SettingsOverlay.tsx. */
 
@@ -74,287 +75,116 @@ fun SettingsOverlay() {
     val C = C()
     val pop = { UiStore.pop() }
     val settings = AppStore.state.settings
-    var langSheet by remember { mutableStateOf(false) }
-    var pinFlow by remember { mutableStateOf<String?>(null) } // set | change | remove | enter-current
-    var restoreConfirm by remember { mutableStateOf(false) }
+    var picker by remember { mutableStateOf<String?>(null) } // lang | currency | country | autolock
+    var pinFlow by remember { mutableStateOf<String?>(null) } // set | change | remove
+    var pasteSheet by remember { mutableStateOf(false) }
+
+    val lockOptions = listOf(
+        PickOption("0", t("st.immediately")),
+        PickOption("1", t("st.after1")),
+        PickOption("5", t("st.after5")),
+        PickOption("-1", t("st.never")),
+    )
 
     Sheet(title = t("hdr.settings"), onBack = pop) {
         Column {
-            /* ---- Appearance ---- */
-            SectionLabel(t("st.appearance"))
-            Column(Modifier.padding(bottom = 14.dp)) {
-                Text(t("st.theme"), fontSize = F.small.sp, color = C.sub, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 6.dp))
-                Segmented(
-                    listOf(Triple("light", t("st.light"), null), Triple("dark", t("st.dark"), null), Triple("auto", t("st.auto"), null)),
-                    settings.theme,
-                ) { v -> AppStore.updateSettings { it.copy(theme = v) } }
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(C.card)
-                        .clickable { langSheet = true }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    MdiIcon("translate", 18, C.sub)
-                    Text(t("st.language"), fontSize = F.body.sp, color = C.ink, modifier = Modifier.weight(1f))
-                    Text(currentLang().native, fontSize = F.small.sp, color = C.sub)
-                    MdiIcon("chevron-right", 18, C.faint)
-                }
-                Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(t("st.hideBalances"), fontSize = F.small.sp, color = C.ink, modifier = Modifier.weight(1f))
-                    EditorsSwitch(checked = settings.hideBalances, onChange = { v -> AppStore.updateSettings { it.copy(hideBalances = v) } })
+            GroupTitle(t("st.appearance"), Modifier.padding(top = 0.dp))
+            Segmented(
+                listOf(Triple("light", t("st.light"), null), Triple("dark", t("st.dark"), null), Triple("auto", t("st.auto"), null)),
+                settings.theme,
+            ) { v -> AppStore.updateSettings { it.copy(theme = v) } }
+            SettingRow("translate", t("st.language"), currentLang().native) { picker = "lang" }
+            ToggleRow(t("st.hideBalances"), settings.hideBalances) { v -> AppStore.updateSettings { it.copy(hideBalances = v) } }
+
+            GroupTitle(t("st.region"))
+            SettingRow("cash-multiple", t("st.currency"), settings.currency) { picker = "currency" }
+            SettingRow("phone-outline", t("st.countryCode"), COUNTRY_CODES.find { it.code == settings.countryCode }?.let { com.callmony.lib.ltr("+${it.dial}") } ?: settings.countryCode) { picker = "country" }
+            ToggleRow("${t("st.clockFormat")} · ${t("st.clock24")}", settings.clock24) { v -> AppStore.updateSettings { it.copy(clock24 = v) } }
+
+            GroupTitle(t("st.notifications"))
+            SettingRow("bell-outline", t("st.allowNotifications"), hint = t("st.notificationsHint")) {
+                Platform.notify.requestNotifPermission { ok ->
+                    Toasts.toast(if (ok) t("rm.notifGranted") else t("rm.notifDeclined"), if (ok) "ok" else "info")
+                    if (!ok) Platform.share.openUrl("package:com.callmony")
                 }
             }
-            /* ---- Notifications ---- */
-            SectionLabel(t("st.notifications"))
-            Row(Modifier.padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(t("st.notificationsHint"), fontSize = F.small.sp, color = C.sub, modifier = Modifier.weight(1f))
-                Btn(small = true, label = t("st.allow"), onPress = {
-                    com.callmony.platform.Platform.notify.requestNotifPermission { ok ->
-                        Toasts.toast(if (ok) t("rm.notifGranted") else t("rm.notifDeclined"), if (ok) "ok" else "info")
-                    }
-                })
+
+            GroupTitle(t("st.security"))
+            if (settings.pinHash == null) {
+                SettingRow("lock-outline", t("st.setPin"), hint = t("st.pinHint")) { pinFlow = "set" }
+            } else {
+                SettingRow("lock-outline", t("st.changePin")) { pinFlow = "change" }
+                SettingRow("clock-outline", t("st.autolock"), hint = lockOptions.find { it.key == settings.autolockMin.toString() }?.label) { picker = "autolock" }
+                SettingRow("lock-off-outline", t("st.removePin"), danger = true) { pinFlow = "remove" }
             }
-            /* ---- Region ---- */
-            SectionLabel(t("st.region"))
-            Column(Modifier.padding(bottom = 14.dp)) {
-                Row(Modifier.padding(bottom = 8.dp)) {
-                    ScrollRow {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            CURRENCIES.forEach { cur ->
-                                Chip(label = cur.code, compact = true, active = settings.currency == cur.code, onPress = {
-                                    AppStore.updateSettings { it.copy(currency = cur.code) }
-                                })
-                            }
-                        }
-                    }
-                }
-                Row(Modifier.padding(bottom = 8.dp)) {
-                    ScrollRow {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            COUNTRY_CODES.forEach { cc ->
-                                Chip(label = cc.code, compact = true, active = settings.countryCode == cc.code, onPress = {
-                                    AppStore.updateSettings { it.copy(countryCode = cc.code) }
-                                })
-                            }
-                        }
-                    }
-                }
-                // v1.6.17 — 12 h (AM/PM) vs 24 h clock, app-wide
-                Text(t("st.clockFormat"), fontSize = F.small.sp, color = C.sub, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Chip(label = t("st.clock12"), compact = true, active = !settings.clock24, onPress = {
-                        AppStore.updateSettings { it.copy(clock24 = false) }
-                    })
-                    Chip(label = t("st.clock24"), compact = true, active = settings.clock24, onPress = {
-                        AppStore.updateSettings { it.copy(clock24 = true) }
-                    })
-                }
-            }
-            /* ---- Security ---- */
-            SectionLabel(t("st.security"))
-            Column(Modifier.padding(bottom = 14.dp)) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(C.card)
-                        .clickable { pinFlow = if (settings.pinHash == null) "set" else "change" }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    MdiIcon("lock-outline", 18, C.sub)
-                    Text(if (settings.pinHash == null) t("st.setPin") else t("st.changePin"), fontSize = F.body.sp, color = C.ink, modifier = Modifier.weight(1f))
-                    MdiIcon("chevron-right", 18, C.faint)
-                }
-                if (settings.pinHash != null) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(C.card)
-                            .clickable { pinFlow = "remove" }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        MdiIcon("lock-off-outline", 18, C.red)
-                        Text(t("st.removePin"), fontSize = F.body.sp, color = C.red, modifier = Modifier.weight(1f))
-                    }
-                }
-                if (settings.pinHash != null) {
-                    Text(t("st.autolock"), fontSize = F.small.sp, color = C.sub, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp, bottom = 6.dp))
-                    // v1.6.18: added "Never" — the v1.6.17 default (1 minute)
-                    // surprised users as "the app closes itself" while they
-                    // were simply reading the screen with no touch for a minute.
-                    Segmented(
-                        listOf(
-                            Triple("0", t("st.immediately"), null),
-                            Triple("1", t("st.after1"), null),
-                            Triple("5", t("st.after5"), null),
-                            Triple("-1", t("st.never"), null),
-                        ),
-                        settings.autolockMin.toString(),
-                    ) { v -> AppStore.updateSettings { it.copy(autolockMin = v.toIntOrNull() ?: -1) } }
-                }
-            }
-            /* ---- Backup & restore ---- */
-            // v1.6.26 — FILE-based backup/restore (user report: "it should be
-            // the most secure app, any data should not be lost even after
-            // reinstall or update"). Export now shares a REAL .json file —
-            // save it to Downloads/Drive and it survives an UNINSTALL (the
-            // old text-share pasted megabytes into a chat box); Restore-from-
-            // file picks that file back from anywhere on the phone. The
-            // paste-based restore stays for hand-edited/forwarded text.
-            // Update-installs never lose data (same signing key + lenient
-            // JSON loader + mirrored prefs commits) — this section covers
-            // the reinstall/factory-reset case.
-            SectionLabel(t("st.backup"))
-            Column(Modifier.padding(bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Btn(small = true, label = t("bkp.exportBackup"), icon = "download", variant = "secondary", onPress = {
-                    val json = com.callmony.lib.Backup.exportAll()
-                    com.callmony.platform.Platform.share.shareFile(
-                        "callmony-backup-${com.callmony.lib.fdEpoch(com.callmony.lib.now()).replace(Regex("[^0-9A-Za-z-]"), "")}.json",
-                        json,
-                        "application/json",
-                    )
-                    AppStore.updateSettings { it.copy(lastBackupAt = now()) }
-                    Toasts.toast(t("bkp.backupExported"))
-                })
-                Btn(small = true, label = t("bkp.restoreFromFile"), icon = "file-restore-outline", variant = "secondary", onPress = {
-                    Toasts.toast(t("bkp.pickingFile"))
-                    com.callmony.platform.Platform.share.pickFile("*/*") { text ->
-                        if (text == null) return@pickFile
-                        val data = com.callmony.lib.Backup.parse(text)
-                        if (data == null) {
-                            Toasts.toast(t("bkp.notValidBackup"), "error")
-                        } else {
-                            Confirm.ask(t("bkp.mergeIn"), t("bkp.safetyNote"), t("bkp.mergeIn")) { ok ->
-                                if (ok) {
-                                    AppStore.restoreBackup(data, "merge")
-                                    Toasts.toast(t("bkp.restored"))
-                                }
-                            }
-                        }
-                    }
-                })
-                Btn(small = true, label = t("bkp.restoreBackup"), icon = "restore", variant = "secondary", onPress = { restoreConfirm = true })
-                settings.lastBackupAt?.let {
-                    Text("${t("bkp.lastBackup")}: ${com.callmony.lib.fdEpoch(it)}", fontSize = F.tiny.sp, color = C.faint)
-                }
-                // v1.6.34 — the AUTO-BACKUP status card (the no-data-loss
-                // layer): every app close mirrors the full store to
-                // Downloads/Callmony, and a reinstall offers it back with
-                // one tap. The row shows when the local copy last landed
-                // so the safety net is visible, not magic.
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(C.card)
-                        .border(1.dp, C.line, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    MdiIcon("check-circle-outline", 20, C.brand)
-                    Column(Modifier.weight(1f)) {
-                        Text(t("bkp.autoLocal"), fontSize = F.small.sp, fontWeight = FontWeight.Bold, color = C.ink)
-                        Text(
-                            t("bkp.autoLocalNote"),
-                            fontSize = F.tiny.sp,
-                            color = C.sub,
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
-                        val autoAt = com.callmony.lib.AutoBackup.lastExportAt()
-                        Text(
-                            if (autoAt > 0) t("bkp.autoLocalLast", mapOf("date" to com.callmony.lib.fdEpoch(autoAt)))
-                            else t("bkp.autoLocalNever"),
-                            fontSize = F.tiny.sp,
-                            color = C.faint,
-                            modifier = Modifier.padding(top = 4.dp),
-                        )
-                    }
-                }
-            }
-            /* ---- Import & export ---- */
-            SectionLabel(t("ie.importExport"))
-            Column(Modifier.padding(bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Btn(small = true, label = t("ie.exportVcf"), icon = "card-account-details-outline", variant = "secondary", onPress = {
-                    if (exportContactsVcard()) Toasts.toast(t("ie.contactsExported")) else Toasts.toast(t("ie.noContactsToExport"), "error")
-                })
-                Btn(small = true, label = t("ie.exportCsv"), icon = "file-delimited-outline", variant = "secondary", onPress = {
-                    if (exportContactsCsv()) Toasts.toast(t("ie.contactsExported")) else Toasts.toast(t("ie.noContactsToExport"), "error")
-                })
-                Btn(small = true, label = t("ie.exportTx"), icon = "cash-multiple", variant = "secondary", onPress = {
-                    if (exportTransactionsCsv()) Toasts.toast(t("ie.txExported")) else Toasts.toast(t("ie.noTxToExport"), "error")
-                })
-            }
-            /* ---- Danger zone ---- */
-            SectionLabel(t("st.data"))
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .border(1.dp, C.red.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
-                    .padding(14.dp),
+
+            GroupTitle(t("st.backup"))
+            val autoAt = com.callmony.lib.AutoBackup.lastExportAt()
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.cardAlt).padding(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(t("st.deleteAllData"), fontSize = F.body.sp, fontWeight = FontWeight.Bold, color = C.red)
-                Text(t("st.deleteAllHint"), fontSize = F.tiny.sp, color = C.sub, modifier = Modifier.padding(top = 2.dp, bottom = 8.dp))
-                Btn(small = true, label = t("st.deleteAllData"), variant = "danger", onPress = {
-                    Confirm.ask(t("st.reallyDeleteTitle"), t("st.reallyDeleteMsg"), t("st.wipeMyData"), danger = true) { ok1 ->
-                        if (ok1) {
-                            Confirm.ask(t("st.deleteAllTitle"), t("st.deleteAllMsg"), t("st.deleteEverything"), danger = true) { ok2 ->
-                                if (ok2) {
-                                    AppStore.wipeAll()
-                                    Toasts.toast(t("st.allDataDeleted"))
-                                    pop()
-                                }
-                            }
+                MdiIcon("check-circle-outline", 22, C.brand)
+                Column(Modifier.weight(1f)) {
+                    Text(t("bkp.autoLocal"), fontSize = F.small.sp, fontWeight = FontWeight.SemiBold, color = C.ink)
+                    Text(t("bkp.autoLocalNote"), fontSize = F.tiny.sp, color = C.sub, lineHeight = 18.sp, modifier = Modifier.padding(top = 2.dp))
+                    Text(
+                        if (autoAt > 0) t("bkp.autoLocalLast", mapOf("date" to com.callmony.lib.fdEpoch(autoAt))) else t("bkp.autoLocalNever"),
+                        fontSize = F.tiny.sp, color = C.sub, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            }
+            SettingRow("download", t("bkp.exportBackup"), hint = settings.lastBackupAt?.let { "${t("bkp.lastBackup")}: ${com.callmony.lib.fdEpoch(it)}" }) {
+                val json = com.callmony.lib.Backup.exportAll()
+                Platform.share.shareFile("callmony-backup-${com.callmony.lib.todayStr()}.json", json, "application/json")
+                AppStore.updateSettings { it.copy(lastBackupAt = now()) }
+            }
+            SettingRow("file-restore-outline", t("bkp.restoreFromFile")) { RestoreFlow.fromFile() }
+            SettingRow("content-paste", t("bkp.pasteText")) { pasteSheet = true }
+
+            GroupTitle(t("ie.importExport"))
+            SettingRow("card-account-details-outline", t("ie.exportVcf")) { exported(exportContactsVcard(), "ie.contactsExported", "ie.noContactsToExport", AppStore.state.deviceContacts.size) }
+            SettingRow("file-delimited-outline", t("ie.exportCsv")) { exported(exportContactsCsv(), "ie.contactsExported", "ie.noContactsToExport", AppStore.state.deviceContacts.size) }
+            SettingRow("file-delimited-outline", t("ie.exportTx")) { exported(exportTransactionsCsv(), "ie.txExported", "ie.noTxToExport", AppStore.state.entries.count { it.deletedAt == null }) }
+
+            GroupTitle(t("st.data"))
+            SettingRow("trash-can-outline", t("st.deleteAllData"), hint = t("st.deleteAllHint"), danger = true) {
+                Confirm.ask(t("st.reallyDeleteTitle"), t("st.reallyDeleteMsg"), t("st.wipeMyData"), danger = true) { ok1 ->
+                    if (ok1) Confirm.ask(t("st.deleteAllTitle"), t("st.deleteAllMsg"), t("st.deleteEverything"), danger = true) { ok2 ->
+                        if (ok2) {
+                            AppStore.wipeAll()
+                            Toasts.toast(t("st.allDataDeleted"))
+                            pop()
                         }
                     }
-                })
+                }
             }
+            SettingRow("information-outline", t("st.aboutApp"), com.callmony.lib.APP_VERSION) { UiStore.open(com.callmony.lib.Overlay.About) }
         }
     }
 
-    if (langSheet) {
-        com.callmony.ui.components.LanguageSheet { langSheet = false }
+    when (picker) {
+        "lang" -> com.callmony.ui.components.LanguageSheet { picker = null }
+        "currency" -> PickSheet(t("st.currency"), CURRENCIES.map { PickOption(it.code, it.label, it.code) }, settings.currency, { picker = null }, ::customCurrency) { v ->
+            AppStore.updateSettings { it.copy(currency = v) }
+        }
+        "country" -> PickSheet(t("st.countryCode"), COUNTRY_CODES.map { PickOption(it.code, it.name, com.callmony.lib.ltr("+${it.dial}")) }, settings.countryCode, { picker = null }) { v ->
+            AppStore.updateSettings { it.copy(countryCode = v) }
+        }
+        "autolock" -> PickSheet(t("st.autolock"), lockOptions, settings.autolockMin.toString(), { picker = null }) { v ->
+            AppStore.updateSettings { it.copy(autolockMin = v.toIntOrNull() ?: -1) }
+        }
     }
 
-    // restore sheet — paste the backup JSON, then Merge or Replace
-    if (restoreConfirm) {
+    if (pasteSheet) {
         var paste by remember { mutableStateOf("") }
-        BottomSheet(title = t("bkp.restoreBackup"), onClose = { restoreConfirm = false }) {
+        BottomSheet(title = t("bkp.pasteText"), onClose = { pasteSheet = false }) {
             Column {
-                Text(t("bkp.safetyNote"), fontSize = F.tiny.sp, color = C.sub, modifier = Modifier.padding(bottom = 8.dp))
                 Field(value = paste, onChangeText = { paste = it }, placeholder = "{ \"app\": \"callmony\" … }", multiline = true)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Btn(small = true, label = t("bkp.mergeIn"), variant = "soft", onPress = {
-                        val data = com.callmony.lib.Backup.parse(paste)
-                        if (data == null) { Toasts.toast(t("bkp.notValidBackup"), "error"); return@Btn }
-                        AppStore.restoreBackup(data, "merge")
-                        Toasts.toast(t("bkp.restored"))
-                        restoreConfirm = false
-                    })
-                    Btn(small = true, label = t("bkp.replaceTitle"), variant = "danger", onPress = {
-                        val data = com.callmony.lib.Backup.parse(paste)
-                        if (data == null) { Toasts.toast(t("bkp.notValidBackup"), "error"); return@Btn }
-                        Confirm.ask(t("bkp.replaceTitle"), t("bkp.replaceMsg"), t("bkp.eraseAndRestore"), danger = true) { ok ->
-                            if (ok) {
-                                AppStore.restoreBackup(data, "replace")
-                                Toasts.toast(t("bkp.restored"))
-                                restoreConfirm = false
-                            }
-                        }
-                    })
-                }
+                Btn(label = t("st.restore"), disabled = paste.isBlank(), modifier = Modifier.fillMaxWidth(), onPress = {
+                    if (com.callmony.lib.Backup.parse(paste) == null) Toasts.toast(t("bkp.notValidBackup"), "error")
+                    else { pasteSheet = false; RestoreFlow.offer(paste) }
+                })
             }
         }
     }
@@ -364,17 +194,8 @@ fun SettingsOverlay() {
     }
 }
 
-@Composable
-private fun SectionLabel(label: String) {
-    val C = C()
-    Text(
-        label,
-        fontSize = F.small.sp,
-        fontWeight = FontWeight.ExtraBold,
-        color = C.brand,
-        modifier = Modifier.padding(bottom = 8.dp),
-    )
-}
+private fun exported(ok: Boolean, done: String, none: String, n: Int) =
+    if (ok) Toasts.toast(t(done, mapOf("n" to n.toString()))) else Toasts.toast(t(none), "error")
 
 /* ---------------- PIN flow ---------------- */
 
@@ -382,7 +203,7 @@ private fun SectionLabel(label: String) {
 fun PinFlowSheet(mode: String, onClose: () -> Unit) {
     val C = C()
     val settings = AppStore.state.settings
-    var phase by remember { mutableStateOf(mode) } // set | change | remove | enter-current | new | confirm
+    var phase by remember { mutableStateOf(if (mode == "change") "enter-current" else mode) } // set | remove | enter-current | new | confirm
     var entered by remember { mutableStateOf("") }
     var firstPin by remember { mutableStateOf("") }
     var shake by remember { mutableStateOf(false) }
@@ -401,7 +222,6 @@ fun PinFlowSheet(mode: String, onClose: () -> Unit) {
         vibrate(longArrayOf(10))
         when (phase) {
             "set" -> { firstPin = pin; phase = "confirm" }
-            "change" -> phase = "enter-current"
             "enter-current" -> {
                 if (AppStore.state.settings.pinHash != null && verifyPin(pin)) phase = "new"
                 else if (AppStore.state.settings.pinHash == null) phase = "new"
@@ -414,7 +234,7 @@ fun PinFlowSheet(mode: String, onClose: () -> Unit) {
                     AppStore.setPin(com.callmony.model.PinHash(h.hash, h.salt))
                     Toasts.toast(t("act.saved"))
                     onClose()
-                } else { shake = true; Toasts.toast(t("st.pinsDontMatch"), "error") }
+                } else { shake = true; firstPin = ""; phase = "new"; Toasts.toast(t("st.pinsDontMatch"), "error") }
             }
             "remove" -> {
                 if (verifyPin(pin)) {
@@ -438,13 +258,14 @@ fun PinFlowSheet(mode: String, onClose: () -> Unit) {
                         Modifier
                             .size(16.dp)
                             .clip(CircleShape)
-                            .background(if (i < entered.length) C.brand else C.chip)
+                            .background(if (i < entered.length) C.brand else C.track)
                             .then(if (shake) Modifier.border(2.dp, C.red, CircleShape) else Modifier),
                     )
                 }
             }
             PinPad(onKey = { d ->
                 if (entered.length < 4) {
+                    shake = false
                     entered += d
                     // v1.6.34 — THE 4TH-DOT FIX, PART 2 (user report: "the PIN
                     // 4th dot gets coloured every time but not on the
@@ -478,39 +299,36 @@ private fun verifyPin(pin: String): Boolean {
 @Composable
 fun PinPad(onKey: (String) -> Unit, onBack: () -> Unit) {
     val C = C()
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    com.callmony.ui.kit.LtrOnly {
+Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         listOf(
             listOf("1", "2", "3"),
             listOf("4", "5", "6"),
             listOf("7", "8", "9"),
             listOf("", "0", "⌫"),
         ).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                 row.forEach { k ->
                     if (k.isEmpty()) {
-                        Box(Modifier.size(68.dp, 56.dp))
+                        Box(Modifier.size(72.dp))
                     } else {
                         Box(
                             Modifier
-                                .size(68.dp, 56.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(C.card)
-                                .border(1.dp, C.line, RoundedCornerShape(14.dp))
+                                .size(72.dp)
+                                .clip(CircleShape)
+                                .background(if (k == "⌫") Color.Transparent else C.cardAlt)
                                 .clickable { if (k == "⌫") onBack() else onKey(k) },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(
-                                k,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = C.ink,
-                            )
+                            if (k == "⌫") MdiIcon("backspace-outline", 24, C.sub)
+                            else Text(k, fontSize = 28.sp, color = C.ink)
                         }
                     }
                 }
             }
         }
     }
+}
 }
 
 /* ---------------- LockScreen ---------------- */
@@ -524,8 +342,12 @@ fun LockScreen() {
     fun submit(pin: String) {
         vibrate(longArrayOf(10))
         if (verifyPin(pin)) {
+            UiStore.pinMisses = 0
             UiStore.locked = false
         } else {
+            // five wrong in a row: half a minute's pause, so nobody can sit
+            // and try all ten thousand
+            if (++UiStore.pinMisses % 5 == 0) UiStore.pinWaitUntil = now() + 30_000
             shake = true
             entered = ""
         }
@@ -551,20 +373,36 @@ fun LockScreen() {
             contentAlignment = Alignment.Center,
         ) { com.callmony.ui.LogoTile(62, corner = 18) }
         Text("callmony", fontSize = F.title.sp, fontWeight = FontWeight.ExtraBold, color = C.ink, modifier = Modifier.padding(top = 10.dp))
-        Text(t("st.enterPin"), fontSize = F.small.sp, color = C.sub, modifier = Modifier.padding(top = 4.dp))
+        var waitS by remember { mutableStateOf(0L) }
+        LaunchedEffect(UiStore.pinWaitUntil) {
+            while (true) {
+                waitS = maxOf(0L, (UiStore.pinWaitUntil - now() + 999) / 1000)
+                if (waitS == 0L) break
+                kotlinx.coroutines.delay(500)
+            }
+        }
+        Text(
+            when {
+                waitS > 0 -> t("st.tryAgainIn", mapOf("n" to waitS.toString()))
+                shake -> t("st.wrongPin")
+                else -> t("st.enterPin")
+            },
+            fontSize = F.small.sp, color = if (waitS > 0 || shake) C.red else C.sub, modifier = Modifier.padding(top = 4.dp),
+        )
         Row(Modifier.padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             repeat(4) { i ->
                 Box(
                     Modifier
                         .size(16.dp)
                         .clip(CircleShape)
-                        .background(if (i < entered.length) C.brand else C.chip)
+                        .background(if (i < entered.length) C.brand else C.track)
                         .then(if (shake) Modifier.border(2.dp, C.red, CircleShape) else Modifier),
                 )
             }
         }
         PinPad(onKey = { d ->
-            if (entered.length < 4) {
+            if (entered.length < 4 && UiStore.pinWaitUntil <= now()) {
+                shake = false
                 entered += d
                 // v1.6.25 — THE 4TH-DOT FIX: submit used to run synchronously
                 // in the same frame the 4th digit landed, so the recomposition

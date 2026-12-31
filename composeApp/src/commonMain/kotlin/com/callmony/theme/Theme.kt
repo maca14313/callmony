@@ -8,16 +8,18 @@ import kotlinx.coroutines.flow.MutableStateFlow
 /* callmony — theme tokens (light + dark), an exact mirror of the React
    Native edition's src/theme.ts palette. */
 
-val BRAND = Color(0xFF16a085)
-val BRAND_DARK = Color(0xFF2fc4a6)
-val INK = Color(0xFF172b2a)
-val CANVAS = Color(0xFFf7faf9)
+val BRAND = Color(0xFF0C0D0D)
+val BRAND_DARK = Color(0xFFF4F5F5)
+val INK = Color(0xFF0C0D0D)
+val CANVAS = Color(0xFFffffff)
 
 data class ThemeColors(
     val mode: String, // "light" | "dark"
     val canvas: Color,
     val card: Color,
     val cardAlt: Color,
+    /** Borderless cards: a soft fill is what sets them off the canvas. */
+    val tile: Color,
     val ink: Color,
     val sub: Color,
     val faint: Color,
@@ -33,50 +35,56 @@ data class ThemeColors(
     val scrim: Color,
     val inputBg: Color,
     val headerBg: Color,
+    /** Switch track / progress rail while off. */
+    val track: Color,
 )
 
 val LIGHT = ThemeColors(
     mode = "light",
     canvas = CANVAS,
     card = Color(0xFFffffff),
-    cardAlt = Color(0xFFeef4f2),
+    cardAlt = Color(0xFFf4f4f5),
+    tile = Color(0xFFf4f4f5),
     ink = INK,
-    sub = Color(0xFF5c6f6c),
-    faint = Color(0xFF8ba09c),
-    line = Color(0xFFe2ebe8),
+    sub = Color(0xFF5c5f60),
+    faint = Color(0xFF808384),
+    line = Color(0xFFe8e9e9),
     brand = BRAND,
-    brandSoft = Color(0xFFe0f2ee),
+    brandSoft = Color(0xFFe9eaea),
     onBrand = Color(0xFFffffff),
-    green = Color(0xFF1d9a6b),
-    red = Color(0xFFd64545),
-    amber = Color(0xFFb97d10),
-    blue = Color(0xFF4a7d9b),
-    chip = Color(0xFFe7efec),
-    scrim = Color(0x73091615),
-    inputBg = Color(0xFFffffff),
+    green = Color(0xFF12805a),
+    red = Color(0xFFc93a3a),
+    amber = Color(0xFF96650a),
+    blue = Color(0xFF3f6f8c),
+    chip = Color(0xFFefefF0),
+    scrim = Color(0x66000000),
+    inputBg = Color(0xFFf4f4f5),
     headerBg = CANVAS,
+    track = Color(0xFFdfe0e1),
 )
 
 val DARK = ThemeColors(
     mode = "dark",
-    canvas = Color(0xFF0e1514),
-    card = Color(0xFF16211f),
-    cardAlt = Color(0xFF1c2927),
-    ink = Color(0xFFe8f1ef),
-    sub = Color(0xFF9db4b0),
-    faint = Color(0xFF6b827e),
-    line = Color(0xFF243230),
+    canvas = Color(0xFF101111),
+    card = Color(0xFF191a1b),
+    cardAlt = Color(0xFF1f2021),
+    tile = Color(0xFF1b1c1d),
+    ink = Color(0xFFf2f3f3),
+    sub = Color(0xFFb0b3b4),
+    faint = Color(0xFF8b8e8f),
+    line = Color(0xFF2a2c2d),
     brand = BRAND_DARK,
-    brandSoft = Color(0xFF16443c),
-    onBrand = Color(0xFF08201c),
-    green = Color(0xFF3ecf94),
-    red = Color(0xFFff7b72),
-    amber = Color(0xFFe3b341),
-    blue = Color(0xFF7ab3d0),
-    chip = Color(0xFF20302d),
+    brandSoft = Color(0xFF303233),
+    onBrand = Color(0xFF0c0d0d),
+    green = Color(0xFF4fd19c),
+    red = Color(0xFFff8a80),
+    amber = Color(0xFFe6b84f),
+    blue = Color(0xFF8cbbd6),
+    chip = Color(0xFF27292a),
     scrim = Color(0x99000000),
-    inputBg = Color(0xFF1c2927),
-    headerBg = Color(0xFF0e1514),
+    inputBg = Color(0xFF1f2021),
+    headerBg = Color(0xFF101111),
+    track = Color(0xFF3a3d3e),
 )
 
 /** The OS color scheme, observed reactively (0 = unspecified/light, 1 = dark). */

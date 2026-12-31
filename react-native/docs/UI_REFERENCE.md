@@ -15,6 +15,8 @@ The complete visual/interaction reference for callmony v1.6.11. Companion docume
 
 ## 1. Visual design system
 
+> **Since v1.7.2** the app is ink on white: `brand` is `#0c0d0d` (light) / `#f4f5f5` (dark), fills are soft greys (`tile`, `chip`, `brandSoft`), cards have no outline, and green and red mean money or a missed call. The current values are in `theme/Theme.kt`; the table below is the original palette.
+
 ### 1.1 Color tokens (theme.ts)
 
 | Token | Light | Dark | Used for |

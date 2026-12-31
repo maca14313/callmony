@@ -32,13 +32,13 @@ fun contactToVcard(c: DeviceContact): String {
 }
 
 fun shareContactVcard(c: DeviceContact) {
-    Platform.share.shareText(contactToVcard(c), "${c.displayName}.vcf")
+    Platform.share.shareFile("${c.displayName}.vcf", contactToVcard(c), "text/x-vcard")
 }
 
 fun exportContactsVcard(): Boolean {
     val contacts = AppStore.state.deviceContacts
     if (contacts.isEmpty()) return false
-    Platform.share.shareText(contacts.joinToString("\n") { contactToVcard(it) }, "callmony-contacts.vcf")
+    Platform.share.shareFile("callmony-contacts.vcf", contacts.joinToString("\n") { contactToVcard(it) }, "text/x-vcard")
     return true
 }
 
@@ -76,7 +76,7 @@ fun contactsToCsv(contacts: List<DeviceContact>): String {
 fun exportContactsCsv(): Boolean {
     val contacts = AppStore.state.deviceContacts
     if (contacts.isEmpty()) return false
-    Platform.share.shareText(contactsToCsv(contacts), "callmony-contacts.csv")
+    Platform.share.shareFile("callmony-contacts.csv", contactsToCsv(contacts), "text/csv")
     return true
 }
 
@@ -89,7 +89,7 @@ fun entriesToCsv(entries: List<LedgerEntry>): String {
                 e.payments.sumOf { it.amount },
                 entryRemaining(e), e.category ?: "", e.method ?: "", e.dueDate ?: "",
                 e.note ?: "",
-                e.items.joinToString("; ") { "${it.name} ${it.qty}${it.unit?.let { u -> " $u" } ?: ""} × ${it.price}" },
+                e.items.joinToString("; ") { "${it.name} ${numPlain(it.qty)}${it.unit?.let { u -> " $u" } ?: ""} × ${numPlain(it.price)}" },
             )
         )
     }
@@ -99,7 +99,7 @@ fun entriesToCsv(entries: List<LedgerEntry>): String {
 fun exportTransactionsCsv(): Boolean {
     val entries = AppStore.state.entries.filter { it.deletedAt == null }
     if (entries.isEmpty()) return false
-    Platform.share.shareText(entriesToCsv(entries), "callmony-transactions.csv")
+    Platform.share.shareFile("callmony-transactions.csv", entriesToCsv(entries), "text/csv")
     return true
 }
 
@@ -112,13 +112,17 @@ fun statementText(ownerName: String, entries: List<LedgerEntry>): String {
     val lines = sorted.map { e ->
         val signed = entrySignedRemaining(e)
         running = kotlin.math.round((running + signed) * 100) / 100.0
-        val itemBits = e.items.map { "  ${it.name} ${it.qty}${it.unit?.let { u -> " $u" } ?: ""} × ${it.price} = ${it.qty * it.price}" }
-        "${fd(e.date)}  ${e.kind ?: e.type}  ${money(e.amount, currency)}" +
+        val itemBits = e.items.map { "  ${it.name} ${numPlain(it.qty)}${it.unit?.let { u -> " $u" } ?: ""} × ${numPlain(it.price)} = ${money(it.qty * it.price, currency)}" }
+        val kind = t("lg.${e.kind ?: e.type}")
+        val title = e.calcTitle?.takeIf { it.isNotBlank() } ?: e.note?.takeIf { it.isNotBlank() }?.lineSequence()?.first()
+        val paid = e.payments.sumOf { it.amount }
+        "${fd(e.date)}  $kind${title?.let { " · $it" } ?: ""}  ${money(e.amount, currency)}" +
+            (if (paid > 0.005) " (${t("lg.paid")} ${money(paid, currency)})" else "") +
             (if (itemBits.isNotEmpty()) "\n${itemBits.joinToString("\n")}" else "") +
-            "\n  → balance ${money(running, currency)}"
+            "\n  → ${t("lg.balance")} ${money(running, currency)}"
     }
     val total = sorted.sumOf { entrySignedRemaining(it) }
-    return (listOf("callmony · $ownerName", "—".repeat(28)) + lines + listOf("—".repeat(28), "Net: ${money(total, currency)}")).joinToString("\n")
+    return (listOf("callmony · $ownerName", "—".repeat(28)) + lines + listOf("—".repeat(28), "${t("lg.net")}: ${money(total, currency)}")).joinToString("\n")
 }
 
 fun shareStatement(ownerName: String, ownerId: String): Boolean {
@@ -134,14 +138,15 @@ fun listShareText(l: CalcList): String {
     val currency = l.currency ?: AppStore.state.settings.currency
     val totals = listTotals(l)
     val lines = l.items.map { i ->
-        "${if (i.checked) "✓" else "•"} ${i.name} ${i.qty}${i.unit?.let { u -> " $u" } ?: ""} × ${i.unitPrice} = ${lineTotal(i)}"
+        "${if (i.checked) "✓" else "•"} ${i.name}" +
+            if (lineTotal(i) == 0.0 && i.qty == 1.0) "" else " · ${numPlain(i.qty)}${i.unit?.let { u -> " $u" } ?: ""} × ${numPlain(i.unitPrice)} = ${money(lineTotal(i), currency)}"
     }
     return (
         listOf("callmony · ${l.title}", "—".repeat(24)) + lines + listOf("—".repeat(24)) +
             listOf(
-                "Subtotal: ${money(totals.subtotal, currency)}",
-                "Total: ${money(totals.grand, currency)}",
-                "Paid: ${money(totals.paid, currency)} · Pending: ${money(totals.pending, currency)}",
+                "${t("ls.subtotal")}: ${money(totals.subtotal, currency)}",
+                "${t("ls.total")}: ${money(totals.grand, currency)}",
+                "${t("lg.paid")}: ${money(totals.paid, currency)} · ${t("lg.pending")}: ${money(totals.pending, currency)}",
             )
         ).joinToString("\n")
 }

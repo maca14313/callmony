@@ -173,15 +173,21 @@ class AndroidCallLog : CallLogService {
 
 /* ---------------- react-native-contacts equivalent ---------------- */
 
-private fun normalizeBirthday(raw: String?): String? {
-    if (raw == null) return null
-    // stored as millis since epoch on Android data rows
-    return try {
-        val l = raw.toLong()
-        val cal = Calendar.getInstance()
-        cal.timeInMillis = l
-        "%04d-%02d-%02d".format(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH))
-    } catch (_: Exception) { null }
+/** The provider stores "1990-05-17", "--05-17" (no year) or, from some old
+ *  sync adapters, epoch millis. Kept as yyyy-MM-dd / --MM-dd. */
+internal fun normalizeBirthday(raw: String?): String? {
+    val v = raw?.trim().orEmpty()
+    if (v.isEmpty()) return null
+    Regex("^(\\d{4})-?(\\d{2})-?(\\d{2})(T.*)?$").find(v)?.let {
+        return "${it.groupValues[1]}-${it.groupValues[2]}-${it.groupValues[3]}"
+    }
+    Regex("^--(\\d{2})-?(\\d{2})$").find(v)?.let {
+        return "--${it.groupValues[1]}-${it.groupValues[2]}"
+    }
+    val millis = v.toLongOrNull() ?: return null
+    val cal = Calendar.getInstance()
+    cal.timeInMillis = millis
+    return "%04d-%02d-%02d".format(java.util.Locale.US, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH))
 }
 
 class AndroidContacts : ContactsService {
@@ -674,14 +680,19 @@ class AndroidContacts : ContactsService {
         if (!AndroidPlatform.hasPerm(Manifest.permission.WRITE_CONTACTS)) return false
         return try {
             val contactId = recordID.toLongOrNull() ?: return false
-            val norm = number.replace(Regex("[^\\d+]"), "")
-            // dup detection
+            // dup detection: "0911 22 33 44" and "+251911223344" are the same line
+            val cc = com.callmony.lib.AppStore.state.settings.countryCode
+            val norm = com.callmony.lib.normalizePhone(number, cc)
             val dup = ctx.contentResolver.query(
                 ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                arrayOf(ContactsContract.CommonDataKinds.Phone._ID),
-                "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ? AND ${ContactsContract.CommonDataKinds.Phone.NUMBER} = ?",
-                arrayOf(contactId.toString(), number), null,
-            )?.use { it.count > 0 } ?: false
+                arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
+                "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
+                arrayOf(contactId.toString()), null,
+            )?.use { c ->
+                var hit = false
+                while (c.moveToNext()) if (com.callmony.lib.normalizePhone(c.getString(0) ?: "", cc) == norm) hit = true
+                hit
+            } ?: false
             if (dup) return true
             val rawIds = rawIdsOf(contactId)
             if (rawIds.isEmpty()) return false
@@ -775,26 +786,22 @@ class BootReceiver : android.content.BroadcastReceiver() {
                     // process (labels ride with the scheduled notification)
                     com.callmony.lib.AppStore.state.settings = data.settings
                     val notify = Platform.notify as? AndroidNotify ?: return@Thread
-                    fun kindLabelOf(kind: String): String = when (kind) {
-                        "payment" -> com.callmony.i18n.t("rm.kindPayment")
-                        "todo" -> com.callmony.i18n.t("rm.kindTodo")
-                        "birthday" -> com.callmony.i18n.t("rm.kindBirthday")
-                        "followup" -> com.callmony.i18n.t("rm.kindFollowup")
-                        else -> com.callmony.i18n.t("rm.kindCustom")
+                    notify.rearmAll(data.reminders.flatMap { com.callmony.lib.AppStore.alarmsFor(it) })
+                    // one-shots that came due while the phone was off ring now
+                    val nowMs = System.currentTimeMillis()
+                    val missed = data.reminders.filter {
+                        val at = it.snoozedUntil ?: it.dueAt
+                        it.deletedAt == null && !it.done && it.repeat == "none" &&
+                            at <= nowMs && at > nowMs - 24 * 3_600_000L && (it.lastFiredAt ?: 0L) < at
                     }
-                    for (r in data.reminders.filter { it.deletedAt == null && !it.done }) {
-                        val next = if (r.repeat != "none")
-                            com.callmony.lib.nextOccurrence(r.dueAt, r.repeat)
-                        else r.dueAt
-                        if (next > System.currentTimeMillis()) {
-                            notify.schedule(
-                                r.id, r.title, r.notes ?: "", next, r.kind,
-                                kindLabelOf(r.kind),
-                                com.callmony.i18n.t("act.done"),
-                                com.callmony.i18n.t("rm.snooze10"),
+                    notify.rearmAll(
+                        missed.flatMapIndexed { i, r ->
+                            com.callmony.lib.AppStore.alarmsFor(
+                                r.copy(dueAt = nowMs + 5_000L + i * 1_500L, snoozedUntil = null, leadMinutes = emptyList()),
+                                nowMs,
                             )
                         }
-                    }
+                    )
                 } catch (_: Exception) {
                 } finally {
                     pending.finish()
@@ -809,11 +816,15 @@ class BootReceiver : android.content.BroadcastReceiver() {
 class AndroidShare : ShareService {
     override fun openUrl(url: String) {
         val ctx = AndroidPlatform.appContext
+        // "package:…" is the app's own page in the phone settings, which only
+        // answers to its dedicated action (ACTION_VIEW opens nothing)
+        val action = if (url.startsWith("package:"))
+            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS else Intent.ACTION_VIEW
         try {
-            ctx.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-        } catch (_: Exception) {}
+            ctx.startActivity(Intent(action, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {
+            com.callmony.ui.kit.Toasts.toast(com.callmony.i18n.t("act.noAppFor"), "error")
+        }
     }
 
     override fun openSms(number: String, text: String?) {
@@ -868,7 +879,8 @@ class AndroidShare : ShareService {
         val ctx = AndroidPlatform.appContext
         try {
             val dir = File(ctx.cacheDir, "backups").apply { mkdirs() }
-            val f = File(dir, fileName)
+            // names come from contacts ("A/B Trading"): keep them path-safe
+            val f = File(dir, fileName.replace(Regex("[\\\\/:*?\"<>|\\n]"), "-"))
             f.writeText(content, Charsets.UTF_8)
             val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
             ctx.startActivity(

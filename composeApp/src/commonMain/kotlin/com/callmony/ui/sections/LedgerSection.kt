@@ -33,7 +33,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
@@ -85,7 +84,10 @@ import com.callmony.ui.kit.Divider
 import com.callmony.ui.kit.EmptyState
 import com.callmony.ui.kit.Field
 import com.callmony.ui.kit.IconBtn
+import com.callmony.ui.kit.BigMoney
+import com.callmony.ui.kit.FitText
 import com.callmony.ui.kit.MdiIcon
+import com.callmony.ui.kit.MenuRow
 import com.callmony.ui.kit.Money
 import com.callmony.ui.kit.focusRing
 import com.callmony.ui.kit.pressVeil
@@ -108,7 +110,7 @@ private val KIND_ICON = mapOf(
 )
 
 private fun sortEntries(a: LedgerEntry, b: LedgerEntry): Int =
-    if (a.date < b.date) 1 else if (a.date > b.date) -1 else (b.createdAt - a.createdAt).toInt()
+    if (a.date < b.date) 1 else if (a.date > b.date) -1 else b.createdAt.compareTo(a.createdAt)
 
 @Composable
 fun LedgerSection(ownerId: String) {
@@ -163,7 +165,7 @@ fun LedgerSection(ownerId: String) {
     // tab). The kind follows the editor's own kind chips.
 
     val ownerPhone = if (ownerId.startsWith("c:"))
-        contacts.find { "c:${it.recordID}" == ownerId }?.phones?.firstOrNull()?.number
+        contacts.find { "c:${it.recordID}" == ownerId }?.let { com.callmony.lib.primaryPhone(it) }
     else null
 
     val ungrouped = remember(mine, groupFilter) {
@@ -179,109 +181,59 @@ fun LedgerSection(ownerId: String) {
     val running = remember(mine) {
         val map = mutableMapOf<String, Double>()
         var acc = 0.0
-        mine.sortedWith(::sortEntries).forEach { e ->
+        mine.sortedWith(::sortEntries).asReversed().forEach { e ->
             acc = r2(acc + entrySignedRemaining(e))
             map[e.id] = acc
         }
         map
     }
 
-    fun doSettle() {
-        val msg = if (isGeneral) t("lg.settleConfirmGeneral") else t("lg.settleConfirmPerson", mapOf("name" to ownerName))
-        Confirm.ask(t("lg.settleUp"), msg, t("lg.settleUp")) { ok ->
-            if (ok) {
-                AppStore.settleUp(ownerId)
-                Toasts.toast(t("lg.settledDone"))
-            }
-        }
-    }
-
     Column {
-        // summary strip — v1.6.25 compact: three cards in ONE row, 12dp
-        // corners, 8/7dp inset (4dp spacing system), Net card keeps its
-        // subtle selected-state styling (brandSoft + brand hairline).
-        Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            StatCard(if (isGeneral) t("lg.income") else t("cd.theyOweYou"), credit, false, Modifier.weight(1f))
-            StatCard(if (isGeneral) t("lg.expense") else t("cd.youOweThem"), debit, false, Modifier.weight(1f))
-            StatCard(t("lg.net"), r2(credit - debit), true, Modifier.weight(1f))
-        }
-        if (!isGeneral && pendingLists > 0.005) {
+        /* the one number that matters, then what it is made of */
+        Column(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
             Row(
-                Modifier
-                    .padding(bottom = 8.dp)
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(C.card)
-                    .border(1.dp, C.line, RoundedCornerShape(12.dp))
-                    .padding(8.dp),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.tile).padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                MdiIcon("information-outline", 16, C.amber)
+                Stat(if (isGeneral) t("lg.income") else t("cd.theyOweYou"), credit, Modifier.weight(1f))
+                Stat(if (isGeneral) t("lg.expense") else t("cd.youOweThem"), debit, Modifier.weight(1f))
+                if (isGeneral) Stat(t("lg.net"), r2(credit - debit), Modifier.weight(1f))
+                else LedgerTools(mine.isNotEmpty(), { renameGroup = "new"; renameTitle = "" }, { shareSheet = true })
+            }
+            if (!isGeneral && pendingLists > 0.005) {
                 Text(
                     "${t("lg.openLists")}: ${compactMoney(pendingLists)} · ${t("lg.countedInBalance")}",
-                    fontSize = F.tiny.sp,
-                    color = C.amber,
+                    fontSize = F.tiny.sp, color = C.amber, modifier = Modifier.padding(top = 8.dp),
                 )
             }
         }
-        // primary action row — v1.6.25 (redesign spec: "Place Credit, Debit,
-        // and Income actions in one row"): the three PRIMARY kinds are three
-        // equal-width compact buttons in a FIXED row (no scrolling to reach
-        // them); the secondary actions scroll beneath them in the SAME pill
-        // style (v1.6.26 consistency fix).
-        // v1.6.49 — report #8: THE CONTACT DETAIL PAGE LOST ITS ADD PILLS —
-        // "dont want thos + credit, + debit up there… dont need the other
-        // tabs bised them in the contact detail page": the +Credit/+Debit
-        // choices moved into the ledger FAB's tap (openAddKindChooser), so this
-        // whole action stack now renders on the GENERAL ledger only.
-        if (isGeneral) {
-        Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            val primary = if (isGeneral) {
-                Triple("income" to "credit", "expense" to "debit", "credit" to "credit")
-            } else {
-                Triple("credit" to "credit", "debit" to "debit", "income" to "credit")
-            }
-            val labels = if (isGeneral) {
-                Triple(t("lg.kindIncome"), t("lg.kindExpense"), t("lg.kindCredit"))
-            } else {
-                Triple(t("lg.kindCredit"), t("lg.kindDebit"), t("lg.kindIncome"))
-            }
+        // The contact ledger keeps no add buttons of its own (the round + asks
+        // credit or debit); the general one has its four kinds in one row.
+        if (isGeneral) Row(Modifier.padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(
-                Triple("plus", labels.first) { UiStore.open(Overlay.EntryEdit(null, ownerId, primary.first.first, primary.first.second)) },
-                Triple("plus", labels.second) { UiStore.open(Overlay.EntryEdit(null, ownerId, primary.second.first, primary.second.second)) },
-                Triple("plus", labels.third) { UiStore.open(Overlay.EntryEdit(null, ownerId, primary.third.first, primary.third.second)) },
-            ).forEach { (icon, label, run) ->
-                ActionPill(icon, label, Modifier.weight(1f)) { run() }
-            }
-        }
-        // secondary action chips — v1.6.26: THE “+ Expense LOOKS DIFFERENT
-        // FROM ITS FRIENDS” FIX (user report). The secondary row used the
-        // generic ghost Chip style while the primary row above had its own
-        // pill design — now every action button on this page shares ONE
-        // visual language: the same brand-soft pill, brand hairline, bold
-        // tiny label and 12dp radius as the primary row (flat, side-scroll
-        // when narrow).
-        ScrollRow(Modifier.padding(bottom = 2.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                // v1.6.18 — Settle-up REMOVED at the user's request ("we don't
-                // need the settle up for now"); AppStore.settleUp stays for API
-                // compat, just not surfaced anywhere.
-                if (isGeneral) {
-                    ActionPill("plus", t("lg.kindDebit")) { UiStore.open(Overlay.EntryEdit(null, ownerId, "debit", "debit")) }
-                } else {
-                    ActionPill("plus", t("lg.kindExpense")) { UiStore.open(Overlay.EntryEdit(null, ownerId, "debit", "expense")) }
+                "income" to t("lg.income"), "expense" to t("lg.expense"),
+                "credit" to t("lg.credit"), "debit" to t("lg.debit"),
+            ).forEach { (kind, label) ->
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(C.tile)
+                        .clickable { UiStore.open(Overlay.EntryEdit(null, ownerId, if (kind == "income" || kind == "credit") "credit" else "debit", kind)) }
+                        .padding(vertical = 12.dp, horizontal = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    MdiIcon(KIND_ICON[kind] ?: "plus", 22, C.brand)
+                    FitText(label, F.tiny, C.ink, FontWeight.Medium, minSize = 10)
                 }
-                ActionPill("folder-plus-outline", t("lg.newGroup")) { renameGroup = "new"; renameTitle = "" }
-                ActionPill("share-variant-outline", t("lg.shareStatement")) { shareSheet = true }
             }
         }
-        } // end of the general-only action stack
         // groups
         if (myGroups.isNotEmpty()) {
             Column(Modifier.padding(bottom = 10.dp)) {
                 SectionHeader(t("lg.groups"), right = {
-                    IconBtn(if (groupsCollapsed) "chevron-down" else "chevron-up", { groupsCollapsed = !groupsCollapsed }, size = 34)
+                    IconBtn(if (groupsCollapsed) "chevron-down" else "chevron-up", { groupsCollapsed = !groupsCollapsed }, size = 40)
                 })
                 if (!groupsCollapsed) {
                     myGroups.forEach { g ->
@@ -331,47 +283,10 @@ fun LedgerSection(ownerId: String) {
         // report #8). The GENERAL ledger keeps its heading + controls.
         if (isGeneral) {
             SectionHeader(t("lg.ungrouped"), right = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    // v1.6.18 — the filter tabs under "Single entries" carry a
-                    // ＋ of their own (creates the KIND the tab is showing);
-                    // v1.6.25 makes it a LABELED compact chip instead of the
-                    // ghost icon the user could never find, and the kind now
-                    // follows the active tab exactly (credit tab → + Credit…).
-                    val addLabel = when (groupFilter) {
-                        "credit" -> t("lg.kindIncome")
-                        "debit" -> t("lg.kindExpense")
-                        else -> null
-                    }
-                    if (addLabel != null) {
-                        Row(
-                            Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(C.brandSoft)
-                                .border(1.dp, C.brand, RoundedCornerShape(999.dp))
-                                .clickable {
-                                    val (ty, kd) = when (groupFilter) {
-                                        "credit" -> "credit" to "income"
-                                        "debit" -> "debit" to "expense"
-                                        else -> null to null
-                                    }
-                                    UiStore.open(if (ty == null) Overlay.EntryEdit(null, ownerId) else Overlay.EntryEdit(null, ownerId, ty, kd))
-                                }
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            MdiIcon("plus", 13, C.brand)
-                            Text(addLabel, fontSize = F.tiny.sp, color = C.brand, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    IconBtn("plus", { UiStore.open(Overlay.EntryEdit(null, ownerId)) }, size = 30)
-                    IconBtn(if (ungroupedCollapsed) "chevron-down" else "chevron-up", { ungroupedCollapsed = !ungroupedCollapsed }, size = 30)
-                }
+                LedgerTools(mine.isNotEmpty(), { renameGroup = "new"; renameTitle = "" }, { shareSheet = true })
+                IconBtn(if (ungroupedCollapsed) "chevron-down" else "chevron-up", { ungroupedCollapsed = !ungroupedCollapsed }, size = 40)
             })
         }
-        // v1.6.50 — a contact's ungrouped entries are ALWAYS expanded (the
-        // collapse control lived on the removed header row, report #11);
-        // the General ledger keeps its collapse toggle
         val showUngrouped = if (isGeneral) !ungroupedCollapsed else true
         if (showUngrouped) {
             // v1.6.25 — THE TABS/CARDS OVERLAP FIX: the filter strip gets its
@@ -392,9 +307,9 @@ fun LedgerSection(ownerId: String) {
                 EmptyState(
                     icon = "book-outline",
                     title = if (isGeneral) t("lg.noEntriesGeneral") else t("lg.noEntries"),
-                    hint = if (isGeneral) t("lg.noEntriesGeneralHint") else t("lg.noEntriesHint"),
+                    hint = if (isGeneral) t("lg.noEntriesGeneralHint") else t("lg.noEntriesHint", mapOf("name" to ownerName)),
                     actionLabel = t("lg.addEntry"),
-                    onAction = { UiStore.open(Overlay.EntryEdit(null, ownerId)) },
+                    onAction = { if (isGeneral) UiStore.open(Overlay.EntryEdit(null, ownerId)) else openAddKindChooser(ownerId) },
                 )
             } else {
                 ungrouped.forEach { e -> EntryCard(e, running[e.id] ?: 0.0) }
@@ -416,36 +331,18 @@ fun LedgerSection(ownerId: String) {
     groupMenuFor?.let { g ->
         BottomSheet(title = g.title, onClose = { groupMenuFor = null }) {
             Column {
-                listOf(
-                    Triple("plus", t("lg.addEntry"), "add"),
-                    Triple("pencil-outline", t("act.rename"), "rename"),
-                    Triple("trash-can-outline", t("act.delete"), "delete"),
-                ).forEach { (icon, label, key) ->
-                    PressableRow(onClick = {
-                        groupMenuFor = null
-                        when (key) {
-                            "add" -> UiStore.open(Overlay.EntryEdit(null, ownerId, groupId = g.id))
-                            "rename" -> { renameGroup = g.id; renameTitle = g.title }
-                            "delete" -> Confirm.ask(t("lg.groupActions"), t("lg.noGroupEntries"), t("act.delete"), danger = true) { ok ->
-                                if (ok) { AppStore.deleteGroup(g.id); Toasts.toastUndo() }
-                            }
-                        }
-                    }) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            MdiIcon(icon, 20, if (key == "delete") C.red else C.ink)
-                            Text(label, fontSize = 16.sp, color = if (key == "delete") C.red else C.ink)
-                        }
+                MenuRow("plus", t("lg.addEntry")) { groupMenuFor = null; UiStore.open(Overlay.EntryEdit(null, ownerId, groupId = g.id)) }
+                MenuRow("pencil-outline", t("act.rename")) { groupMenuFor = null; renameGroup = g.id; renameTitle = g.title }
+                MenuRow("trash-can-outline", t("act.delete"), danger = true) {
+                    groupMenuFor = null
+                    Confirm.ask(t("lg.deleteGroupTitle"), t("lg.deleteGroupMsg"), t("act.delete"), danger = true) { ok ->
+                        if (ok) { AppStore.deleteGroup(g.id); Toasts.toastUndo() }
                     }
                 }
             }
         }
     }
 
-    // new/rename group sheet
     renameGroup?.let { rg ->
         BottomSheet(title = if (rg == "new") t("lg.newGroup") else t("act.rename"), onClose = { renameGroup = null; renameTitle = "" }) {
             Field(
@@ -454,7 +351,7 @@ fun LedgerSection(ownerId: String) {
                 onChangeText = { renameTitle = it },
                 placeholder = t("lg.groupPlaceholder"),
             )
-            Btn(label = t("act.save"), onPress = {
+            Btn(label = t("act.save"), modifier = Modifier.fillMaxWidth(), disabled = renameTitle.isBlank(), onPress = {
                 val title = renameTitle.trim()
                 if (title.isEmpty()) return@Btn
                 AppStore.saveGroup(
@@ -477,27 +374,11 @@ fun LedgerSection(ownerId: String) {
     // share statement sheet
     if (shareSheet) {
         BottomSheet(title = t("lg.shareStatement"), onClose = { shareSheet = false }) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (ownerPhone != null) {
-                    Btn(label = t("act.whatsapp"), icon = "whatsapp", onPress = {
-                        shareSheet = false
-                        Messengers.waLink(ownerPhone, statementText(ownerName, mine))
-                    })
-                }
-                Btn(label = t("act.share"), icon = "share-variant-outline", variant = "soft", onPress = {
-                    shareSheet = false
-                    if (shareStatement(ownerName, ownerId)) Toasts.toast(t("bk.shared"))
-                })
-                Btn(label = t("act.copy"), icon = "content-copy", variant = "secondary", onPress = {
-                    shareSheet = false
-                    Platform.share.copyText(statementText(ownerName, mine))
-                    Toasts.toast(t("act.copied"))
-                })
-                Btn(label = t("lg.exportCsv"), icon = "file-delimited-outline", variant = "secondary", onPress = {
-                    shareSheet = false
-                    Platform.share.shareText(entriesToCsv(mine), "$ownerName-ledger.csv")
-                    Toasts.toast(t("lg.csvExported"))
-                })
+            Column {
+                if (ownerPhone != null) MenuRow("whatsapp", t("act.whatsapp")) { shareSheet = false; Messengers.waLink(ownerPhone, statementText(ownerName, mine)) }
+                MenuRow("share-variant-outline", t("act.share")) { shareSheet = false; shareStatement(ownerName, ownerId) }
+                MenuRow("content-copy", t("act.copy")) { shareSheet = false; Platform.share.copyText(statementText(ownerName, mine)); Toasts.toast(t("act.copied")) }
+                MenuRow("file-delimited-outline", t("lg.exportCsv")) { shareSheet = false; Platform.share.shareFile("$ownerName-ledger.csv", entriesToCsv(mine), "text/csv") }
             }
         }
     }
@@ -524,9 +405,8 @@ private fun LedgerFab(ownerId: String, askKind: Boolean = false) {
             Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 18.dp, bottom = 18.dp)
-                .size(54.dp)
-                .shadow(6.dp, RoundedCornerShape(27.dp))
-                .clip(RoundedCornerShape(27.dp))
+                .size(56.dp)
+                .clip(RoundedCornerShape(18.dp))
                 .background(C.brand)
                 .clickable {
                     com.callmony.ui.kit.vibrate(longArrayOf(10))
@@ -557,18 +437,9 @@ fun openAddKindChooser(ownerId: String) {
                     Triple("hand-coin-outline", t("lg.kindCredit"), "credit" to "credit"),
                     Triple("credit-card-outline", t("lg.kindDebit"), "debit" to "debit"),
                 ).forEach { (icon, label, kind) ->
-                    PressableRow(onClick = {
+                    MenuRow(icon, "＋ $label", hint = if (kind.first == "credit") t("cd.theyOweYou") else t("cd.youOweThem")) {
                         close()
                         UiStore.open(Overlay.EntryEdit(null, ownerId, kind.first, kind.second))
-                    }) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            MdiIcon(icon, 20, C.ink)
-                            Text("＋ $label", fontSize = 16.sp, color = C.ink)
-                        }
                     }
                 }
             }
@@ -633,7 +504,7 @@ private fun PayPctRing(entry: LedgerEntry) {
         }
         Text(
             "$pctPaid%",
-            fontSize = F.tiny.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
             color = if (done) C.green else C.brand,
         )
@@ -742,7 +613,11 @@ fun EntryCard(entry: LedgerEntry, running: Double) {
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Money(signed, signed = true, colorize = true, size = 17, weight = FontWeight.ExtraBold, compact = true)
+                // the entry's own amount over the running ledger balance
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Money(signed, signed = true, colorize = true, size = 17, weight = FontWeight.Bold, compact = true)
+                    Text("${t("lg.balance")} ${compactMoney(running)}", fontSize = F.tiny.sp, color = C.sub, maxLines = 1)
+                }
             }
             // ZONE 2 — THE CALCULATION, in its own soft container (up to
             // four of the entry's own lines, ⏎ folded — v1.6.49 report #9)
@@ -752,8 +627,7 @@ fun EntryCard(entry: LedgerEntry, running: Double) {
                         .fillMaxWidth()
                         .padding(top = 6.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(C.cardAlt.copy(alpha = 0.45f))
-                        .border(1.dp, C.line, RoundedCornerShape(8.dp))
+                        .background(C.canvas)
                         .clickable { UiStore.open(Overlay.EntryEdit(entry.id, entry.ownerId)) },
                 ) {
                     Text(
@@ -782,22 +656,15 @@ fun EntryCard(entry: LedgerEntry, running: Double) {
                 }
                 Spacer(Modifier.weight(1f))
                 if (dueToday && !overdue) Pill(t("rm.today"), "amber")
-                Text(
-                    "${t("lg.balance")} ${compactMoney(running)}",
-                    fontSize = F.tiny.sp,
-                    color = C.faint,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                )
                 // v1.6.25 — VISIBLE EDIT ICON (user report: "on the credit or
                 // others where is the icon to update the existing one"): a
                 // pencil button on every entry card opens the editor — the
                 // row tap still edits too, but now there is a discoverable,
                 // always-visible affordance for it.
-                IconBtn("pencil-outline", { UiStore.open(Overlay.EntryEdit(entry.id, entry.ownerId)) }, size = 30, color = C.brand)
+                IconBtn("pencil-outline", { UiStore.open(Overlay.EntryEdit(entry.id, entry.ownerId)) }, size = 36, color = C.brand)
                 // v1.6.18 — the chevron is now the ONLY thing that expands
                 // the detail (payments history etc.); the row body edits.
-                IconBtn(if (expanded) "chevron-up" else "chevron-down", { expanded = !expanded }, size = 30)
+                IconBtn(if (expanded) "chevron-up" else "chevron-down", { expanded = !expanded }, size = 36)
             }
 
             // v1.6.25 — ATTACHED LISTS/NOTES/REMINDERS ride DIRECTLY on the
@@ -839,7 +706,7 @@ fun EntryCard(entry: LedgerEntry, running: Double) {
                             entry.items.forEach { it ->
                                 Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        "${it.name} ${it.qty}${it.unit?.let { u -> " $u" } ?: ""} × ${compactMoney(it.price)}",
+                                        "${it.name} ${com.callmony.lib.numPlain(it.qty)}${it.unit?.let { u -> " $u" } ?: ""} × ${compactMoney(it.price)}",
                                         fontSize = F.small.sp,
                                         color = C.ink,
                                         modifier = Modifier.weight(1f),
@@ -852,7 +719,7 @@ fun EntryCard(entry: LedgerEntry, running: Double) {
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text("${t("lg.total")} · ${itemsCount(entry.items)}", fontSize = F.small.sp, fontWeight = FontWeight.ExtraBold, color = C.sub)
+                                Text("${t("lg.total")} · ${com.callmony.lib.numPlain(itemsCount(entry.items))}", fontSize = F.small.sp, fontWeight = FontWeight.ExtraBold, color = C.sub)
                                 Text(compactMoney(itemsTotal(entry.items)), fontSize = F.body.sp, fontWeight = FontWeight.ExtraBold, color = C.brand)
                             }
                         }
@@ -903,8 +770,7 @@ fun EntryCard(entry: LedgerEntry, running: Double) {
                             Text(
                                 buildString {
                                     append("${fd(p.date)} · ${compactMoney(p.amount)}")
-                                    p.auto?.let { append(" · $it") }
-                                    p.method?.let { append(" · $it") }
+                                                                        p.method?.let { append(" · ${methodLabel(it)}") }
                                     p.note?.let { append(" · $it") }
                                 },
                                 fontSize = F.small.sp,
@@ -913,7 +779,7 @@ fun EntryCard(entry: LedgerEntry, running: Double) {
                             )
                             IconBtn("pencil-outline", { openPaymentSheet(entry.id, edit = p) }, size = 28, color = C.brand)
                             IconBtn("close", {
-                                Confirm.ask(t("act.remove"), t("lg.paymentRemoved"), t("act.remove"), danger = true) { ok ->
+                                Confirm.ask(t("lg.removePaymentTitle"), "${fd(p.date)} · ${compactMoney(p.amount)}", t("act.remove"), danger = true) { ok ->
                                     if (ok) AppStore.removePayment(entry.id, p.id)
                                 }
                             }, size = 28, danger = true)
@@ -931,12 +797,7 @@ fun EntryCard(entry: LedgerEntry, running: Double) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Btn(small = true, label = t("lg.recordPayment"), icon = "plus", variant = "soft", onPress = { openPaymentSheet(entry.id) })
                         Btn(small = true, label = t("act.move"), icon = "account-arrow-right-outline", variant = "secondary", onPress = {
-                            Confirm.ask(t("lg.entryMoved"), t("lg.movedToGeneral"), t("act.move")) { ok ->
-                                if (ok) {
-                                    AppStore.moveEntity("entry", entry.id, GENERAL_OWNER)
-                                    Toasts.toast(t("lg.entryMoved"))
-                                }
-                            }
+                            openMoveSheet(entry)
                         })
                         Btn(small = true, label = t("act.delete"), icon = "trash-can-outline", variant = "danger", onPress = {
                             Confirm.ask(t("lg.deleteEntryTitle"), t("lg.deleteEntryMsg"), t("act.delete"), danger = true) { ok ->
@@ -952,6 +813,36 @@ fun EntryCard(entry: LedgerEntry, running: Double) {
         // BottomSheet composed INSIDE the scrollable card: unbounded height
         // constraints made it pop up at the top / float mid-scroll — "the add
         // payment is not working" + "some modals open at the top").
+    }
+}
+
+private fun methodLabel(m: String): String = when (m) {
+    "cash" -> t("lg.pmCash")
+    "bank" -> t("lg.pmBank")
+    "card" -> t("lg.pmCard")
+    "mobile" -> t("lg.pmMobile")
+    "other" -> t("cd.other")
+    else -> m
+}
+
+/** An entry filed under the wrong person: send it to General or to someone else. */
+private fun openMoveSheet(entry: LedgerEntry) {
+    fun move(ownerId: String) {
+        AppStore.moveEntity("entry", entry.id, ownerId)
+        Toasts.toast("${t("lg.entryMoved")} · ${ownerNameOf(ownerId)}")
+    }
+    com.callmony.ui.kit.HostSheets.push { close ->
+        var picking by remember { mutableStateOf(false) }
+        if (picking) com.callmony.ui.components.ContactPicker(
+            title = t("lg.moveTo"),
+            onPick = { c -> close(); move(com.callmony.model.contactOwnerId(c.recordID)) },
+            onBack = close,
+        ) else BottomSheet(title = t("lg.moveTo"), onClose = close) {
+            Column {
+                if (entry.ownerId != GENERAL_OWNER) MenuRow("wallet-outline", t("hdr.general")) { close(); move(GENERAL_OWNER) }
+                MenuRow("account-outline", t("lg.chooseContact")) { picking = true }
+            }
+        }
     }
 }
 
@@ -1096,7 +987,7 @@ fun openPaymentSheet(
                     Btn(
                         small = true, label = if (edit != null) t("lg.updatePayment") else t("act.save"),
                         onPress = {
-                            val v = amount.replace(",", ".").toDoubleOrNull()
+                            val v = com.callmony.lib.parseAmount(amount)
                             if (v == null || v <= 0) {
                                 Toasts.toast(t("lg.amountGreaterThanZero"), "error")
                                 return@Btn
@@ -1151,44 +1042,23 @@ fun openPaymentSheet(
 
 
 /** "500.0" → "500"; keeps "12.5" — nicer Fill-remaining button behavior. */
-private fun trimNumCompat(v: Double): String =
-    if (v == v.toLong().toDouble()) v.toLong().toString() else v.toString()
+private fun trimNumCompat(v: Double): String = com.callmony.lib.numPlain(v)
 
+/* New group and share, beside whatever they act on. */
 @Composable
-private fun StatCard(label: String, value: Double, strong: Boolean, modifier: Modifier = Modifier) {
-    val C: ThemeColors = C()
-    // v1.6.25 — compact: 12dp corners, 8/7dp inset; the Net card keeps its
-    // subtle selected-state styling (brandSoft fill + brand hairline).
-    Column(
-        modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (strong) C.brandSoft else C.card)
-            .border(1.dp, if (strong) C.brand else C.line, RoundedCornerShape(12.dp))
-            .padding(horizontal = 8.dp, vertical = 7.dp),
-    ) {
-        Text(label, fontSize = F.tiny.sp, color = C.sub, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Money(value = value, colorize = true, size = 15, weight = FontWeight.ExtraBold, compact = true)
+private fun LedgerTools(canShare: Boolean, onGroup: () -> Unit, onShare: () -> Unit) {
+    Row {
+        IconBtn("folder-plus-outline", onGroup, size = 40)
+        if (canShare) IconBtn("share-variant-outline", onShare, size = 40)
     }
 }
 
-/** v1.6.26 — THE ONE ACTION-BUTTON STYLE for the whole ledger page (primary
- *  row AND secondary row share it — user report: "why is the + expense and
- *  more tabs different from its friends in the contact detail page").
- *  Brand-soft pill, brand hairline, plus/action glyph, bold tiny label. */
 @Composable
-private fun ActionPill(icon: String, label: String, modifier: Modifier = Modifier, onPress: () -> Unit) {
-    val C: ThemeColors = C()
-    Row(
-        modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(C.brandSoft)
-            .border(1.dp, C.brand, RoundedCornerShape(12.dp))
-            .clickable { onPress() }
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        MdiIcon(icon, 14, C.brand)
-        Text(" $label", fontSize = F.tiny.sp, color = C.brand, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun Stat(label: String, value: Double, modifier: Modifier = Modifier) {
+    val C = C()
+    Column(modifier.padding(end = 8.dp)) {
+        Text(label, fontSize = F.tiny.sp, color = C.sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (AppStore.state.settings.hideBalances) Text("•••", fontSize = F.body.sp, color = C.faint)
+        else FitText(com.callmony.lib.money(value), F.h2, C.ink, FontWeight.SemiBold)
     }
 }

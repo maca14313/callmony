@@ -46,6 +46,10 @@ class FilePickActivity : ComponentActivity() {
         private fun deliver(text: String?) {
             val cb = pending
             pending = null
+            answer(cb, text)
+        }
+
+        private fun answer(cb: ((String?) -> Unit)?, text: String?) {
             cb?.let {
                 android.os.Handler(android.os.Looper.getMainLooper()).post { it(text) }
             }
@@ -53,8 +57,12 @@ class FilePickActivity : ComponentActivity() {
     }
 
     private val pick = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        // take the callback now: finish() below destroys this activity long
+        // before a big file is read, and onDestroy must not cancel the read
+        val cb = pending
+        pending = null
         if (uri == null) {
-            deliver(null)
+            answer(cb, null)
         } else {
             // stream the document on a background thread (a backup JSON can be
             // large); deliver() hops the result back to the MAIN thread
@@ -64,7 +72,7 @@ class FilePickActivity : ComponentActivity() {
                         ins.readBytes().toString(Charsets.UTF_8)
                     }
                 } catch (_: Exception) { null }
-                deliver(text)
+                answer(cb, text ?: "")
             }.apply { isDaemon = true }.start()
         }
         finish()
@@ -73,6 +81,7 @@ class FilePickActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) return // rotated: the picker is already open
         val mime = intent?.getStringExtra(EXTRA_MIME) ?: "*/*"
         try {
             pick.launch(arrayOf(mime))

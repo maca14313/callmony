@@ -82,7 +82,17 @@ object Messengers {
     }
 
     fun tgLink(handle: String) {
-        Platform.share.openUrl(if (handle.startsWith("@") || handle.startsWith("http")) "https://t.me/${handle.removePrefix("@")}" else "https://t.me/+${handle}")
+        val h = handle.trim()
+        val digits = h.filter { it.isDigit() }
+        val url = when {
+            h.startsWith("http", ignoreCase = true) -> h
+            h.startsWith("t.me/", ignoreCase = true) -> "https://$h"
+            // a phone number, not a username
+            digits.length >= 7 && h.none { it.isLetter() } ->
+                "https://t.me/+${normalizePhone(h, AppStore.state.settings.countryCode)}"
+            else -> "https://t.me/${h.removePrefix("@")}"
+        }
+        Platform.share.openUrl(url)
     }
 
     fun mailTo(address: String, subject: String? = null, body: String? = null) {
@@ -96,18 +106,18 @@ object Messengers {
         Platform.share.openUrl(url)
     }
 
+    /** Percent-encode as UTF-8. The WHOLE string is encoded at once: going
+     *  char by char tears emoji (surrogate pairs) apart and non-Latin
+     *  letters (Amharic, Arabic) must be escaped too. */
     fun urlEncode(s: String): String = buildString {
-        for (ch in s) {
-            when {
-                ch.isLetterOrDigit() || ch in "-_.~" -> append(ch)
-                ch == ' ' -> append("%20")
-                else -> {
-                    for (b in ch.toString().encodeToByteArray()) {
-                        append('%')
-                        append(((b.toInt() shr 4) and 0xf).toString(16).uppercase())
-                        append((b.toInt() and 0xf).toString(16).uppercase())
-                    }
-                }
+        for (b in s.encodeToByteArray()) {
+            val c = b.toInt() and 0xff
+            val ch = c.toChar()
+            if (c < 0x80 && (ch.isLetterOrDigit() || ch in "-_.~")) append(ch)
+            else {
+                append('%')
+                append((c shr 4).toString(16).uppercase())
+                append((c and 0xf).toString(16).uppercase())
             }
         }
     }

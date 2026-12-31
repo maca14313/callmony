@@ -1,6 +1,9 @@
 package com.callmony.ui.components
 
 import androidx.compose.foundation.background
+import com.callmony.ui.kit.keyDip
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -44,6 +47,8 @@ import com.callmony.lib.fmtSig
 import com.callmony.platform.Platform
 import com.callmony.theme.F
 import com.callmony.theme.ThemeColors
+import com.callmony.ui.kit.Btn
+import com.callmony.ui.kit.IconBtn
 import com.callmony.ui.kit.C
 import com.callmony.ui.kit.MdiIcon
 import com.callmony.ui.kit.Toasts
@@ -73,35 +78,41 @@ private fun applyOp(op: Char, a: Double, b: Double): Double = when (op) {
     else -> b
 }
 
-/** Safe expression evaluator — shunting-yard, never eval. */
+private val TOKEN_RE = Regex("(\\d+\\.?\\d*(?:E\\d+)?|\\.\\d+|[+\\-*/])")
+
+/** Safe expression evaluator: × ÷ before + −, and a leading or doubled minus
+ *  ("−5+3", "5×−3") is a sign. Null when it does not add up to a number. */
 fun evalExpression(src: String): Double? {
     val normalized = src.replace('×', '*').replace('÷', '/').replace('−', '-')
-    val tokens = Regex("(\\d+\\.?\\d*|\\.\\d+|[+\\-*/])").findAll(normalized).map { it.value }.toList()
+    val tokens = TOKEN_RE.findAll(normalized).map { it.value }.toList()
     if (tokens.isEmpty()) return null
-    val prec = mapOf("+" to 1, "-" to 1, "*" to 2, "/" to 2)
-    val out = mutableListOf<String>()
-    val ops = mutableListOf<String>()
-    for (tk in tokens) {
-        if (tk.length == 1 && tk[0] in "+-*/") {
-            while (ops.isNotEmpty() && (prec[ops.last()] ?: 0) >= (prec[tk] ?: 0)) out.add(ops.removeAt(ops.size - 1))
-            ops.add(tk)
-        } else out.add(tk)
-    }
-    while (ops.isNotEmpty()) out.add(ops.removeAt(ops.size - 1))
-    val stack = mutableListOf<Double>()
-    for (tk in out) {
-        if (tk.length == 1 && tk[0] in "+-*/") {
-            if (stack.size < 2) return null
-            val b = stack.removeAt(stack.size - 1)
-            val a = stack.removeAt(stack.size - 1)
-            stack.add(applyOp(tk[0], a, b))
-        } else {
-            val n = tk.toDoubleOrNull() ?: return null
-            stack.add(n)
+    var i = 0
+    fun factor(): Double? {
+        val tk = tokens.getOrNull(i) ?: return null
+        i++
+        return when (tk) {
+            "-" -> factor()?.let { -it }
+            "+" -> factor()
+            "*", "/" -> null
+            else -> tk.toDoubleOrNull()
         }
     }
-    if (stack.size != 1) return null
-    val res = kotlin.math.round(stack[0] * 1e10) / 1e10
+    fun term(): Double? {
+        var v = factor() ?: return null
+        while (tokens.getOrNull(i) == "*" || tokens.getOrNull(i) == "/") {
+            val op = tokens[i++][0]
+            v = applyOp(op, v, factor() ?: return null)
+        }
+        return v
+    }
+    var v = term() ?: return null
+    while (i < tokens.size) {
+        val op = tokens[i][0]
+        if (op != '+' && op != '-') return null
+        i++
+        v = applyOp(op, v, term() ?: return null)
+    }
+    val res = if (kotlin.math.abs(v) < 1e8) kotlin.math.round(v * 1e10) / 1e10 else v
     return if (res.isNaN() || res.isInfinite()) null else res
 }
 
@@ -131,8 +142,7 @@ private data class HistItem(val expr: String, val result: String)
  *  back to the first plain number in the text. Returns "" when nothing
  *  usable is on the clipboard. */
 internal fun sanitizePastedExpr(raw: String): String {
-    val mapped = raw
-        .replace(',', '.')
+    val mapped = plainNumbersIn(raw)
         .replace('-', '−')
         .replace('*', '×')
         .replace('/', '÷')
@@ -151,13 +161,19 @@ internal fun sanitizePastedExpr(raw: String): String {
     return out
 }
 
+private val COMMA_NUM_RE = Regex("\\d[\\d,]*,\\d+(\\.\\d+)?")
+
+/** "1,500" pasted from a price is 1500; "1,5" is one and a half. */
+private fun plainNumbersIn(raw: String): String =
+    COMMA_NUM_RE.replace(com.callmony.lib.latinizeDigits(raw)) { com.callmony.lib.plainNumber(it.value) }.replace(',', '.')
+
 /** v1.6.34 — live mapping of whatever lands in the calculator DISPLAY
  *  through the native text menu (paste / cut / selection edits): ASCII
  *  operator spellings and the comma decimal become the display glyphs,
  *  anything the calculator cannot evaluate is dropped, and the length is
  *  capped so the autosizing font stays readable. */
 internal fun mapDisplayExpr(raw: String): String =
-    raw.replace(',', '.')
+    plainNumbersIn(raw)
         .replace('-', '−')
         .replace("*", "×")
         .replace("/", "÷")
@@ -232,36 +248,51 @@ fun CalculatorSheet() {
         // v1.6.27 — operand cap 12 → 15 digits: "the display should show very
         // long numbers" — the display autosizes to fit them.
         if (d != "." && lastNum.replace(".", "").length >= 15) return
-        expr += d
+        expr += if (d == "." && lastNum.isEmpty()) "0." else d
+    }
+
+    /** Continue from a shown result; after "Error" the sum stays editable. */
+    fun resume() {
+        if (justEvaluated) {
+            if (result != null && result != "Error") expr = result!!.replace('-', '−')
+            result = null
+            justEvaluated = false
+        }
     }
 
     fun pressOp(op: String) {
         vibrate(longArrayOf(10))
-        if (justEvaluated && result != null) {
-            expr = result!!
-            result = null
-            justEvaluated = false
+        resume()
+        val base = expr.trimEnd('+', '−', '×', '÷')
+        expr = when {
+            base.isEmpty() -> if (op == "−") "−" else ""
+            // 5 × − 3: a minus after × or ÷ is a sign
+            op == "−" && (expr.last() == '×' || expr.last() == '÷') -> expr + op
+            else -> base + op
         }
-        if (expr.isEmpty()) {
-            if (op == "−") expr = "−"
-            return
-        }
-        expr = if (expr.last() in OP_CHARS) expr.dropLast(1) + op else expr + op
     }
 
+    /** 200 + 10 % adds ten percent of 200; 50 % on its own is 0.5. */
     fun pressPercent() {
         vibrate(longArrayOf(10))
-        if (expr.isEmpty() || expr.last() in OP_CHARS) return
-        val v = evalExpression(expr) ?: return
-        expr = fmtResult(v / 100)
+        resume()
+        val m = Regex("(\\d+\\.?\\d*|\\.\\d+)$").find(expr) ?: return
+        val n = m.value.toDoubleOrNull() ?: return
+        val before = expr.substring(0, m.range.first)
+        val op = before.lastOrNull()
+        val left = if (op == '+' || op == '−') evalExpression(before.dropLast(1)) else null
+        expr = before + fmtResult(if (left != null) kotlin.math.abs(left) * n / 100 else n / 100)
     }
 
     fun pressSign() {
         vibrate(longArrayOf(10))
+        resume()
         val m = Regex("(\\d+\\.?\\d*|\\.\\d*)$").find(expr) ?: return
         val before = expr.substring(0, m.range.first)
+        val sign = before.length == 1 || before.dropLast(1).lastOrNull()?.let { it in OP_CHARS } == true
         expr = when {
-            before.endsWith("−") -> before.dropLast(1) + m.value
+            before.endsWith("−") && sign -> before.dropLast(1) + m.value
+            before.endsWith("−") -> before.dropLast(1) + "+" + m.value
             before.endsWith("+") -> before.dropLast(1) + "−" + m.value
             else -> before + "−" + m.value
         }
@@ -369,8 +400,8 @@ fun CalculatorSheet() {
     }
 
     Sheet(
-        title = t("nav.calculator"),
-        subtitle = memory?.let { "M = ${fmtResult(it)}" },
+        // the lit nav tab already names the screen; the bar shows memory
+        title = memory?.let { "M ${fmtResult(it)}" } ?: "",
         onBack = pop,
         scrollable = false,
         headerRight = {
@@ -381,62 +412,16 @@ fun CalculatorSheet() {
             // solid brand while the panel is open. Σ and copy get visible
             // chips too (cardAlt + hairline), so nothing in the header is a
             // naked faint icon anymore.
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                // the ADVANCED toggle (Σ) — v1.6.27, kept beside history
-                Box(
-                    Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (showAdvanced) C.brandSoft else C.cardAlt)
-                        .border(1.dp, if (showAdvanced) C.brand else C.line, RoundedCornerShape(12.dp))
-                        .clickable { showAdvanced = !showAdvanced },
-                    contentAlignment = Alignment.Center,
-                ) { MdiIcon("sigma", 20, if (showAdvanced) C.brand else C.sub) }
-                // HISTORY — the labelled pill, impossible to miss
-                Row(
-                    Modifier
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(if (showHistory) C.brand else C.brandSoft)
-                        .border(1.dp, C.brand, RoundedCornerShape(999.dp))
-                        .clickable { showHistory = !showHistory }
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    MdiIcon("history", 18, if (showHistory) C.onBrand else C.brand)
-                    Text(
-                        t("calc.history"),
-                        fontSize = F.tiny.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (showHistory) C.onBrand else C.brand,
-                    )
-                }
-                // v1.6.30 — PASTE from the clipboard into the display —
-                // the mirror of the copy chip beside it ("copy and paste in
-                // the display just like other calculators")
-                Box(
-                    Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(C.cardAlt)
-                        .border(1.dp, C.line, RoundedCornerShape(12.dp))
-                        .clickable { pasteFromClipboard() },
-                    contentAlignment = Alignment.Center,
-                ) { MdiIcon("content-paste", 18, C.sub) }
-                // copy result
-                Box(
-                    Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(C.cardAlt)
-                        .border(1.dp, C.line, RoundedCornerShape(12.dp))
-                        .clickable { copyResult() },
-                    contentAlignment = Alignment.Center,
-                ) { MdiIcon("content-copy", 18, C.sub) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconBtn("sigma", { showAdvanced = !showAdvanced }, size = 42, color = if (showAdvanced) C.brand else C.sub, bg = if (showAdvanced) C.brandSoft else null)
+                IconBtn("content-paste", { pasteFromClipboard() }, size = 42, color = C.sub)
+                IconBtn("content-copy", { copyResult() }, size = 42, color = C.sub)
+                Btn(
+                    label = t("calc.history"), icon = "history", small = true,
+                    variant = if (showHistory) "primary" else "soft",
+                    onPress = { showHistory = !showHistory },
+                    modifier = Modifier.padding(start = 4.dp, end = 6.dp),
+                )
             }
         },
     ) {
@@ -455,21 +440,22 @@ fun CalculatorSheet() {
         // (40sp → 16sp) and wraps to 3 lines, so a 15-digit operand chain
         // stays fully readable instead of collapsing into an ellipsis.
         fun mainFontSize(s: String): Int = when {
-            s.length <= 10 -> 40
-            s.length <= 13 -> 34
-            s.length <= 16 -> 28
-            s.length <= 20 -> 23
-            s.length <= 26 -> 19
-            else -> 16
+            s.length <= 8 -> 60
+            s.length <= 10 -> 50
+            s.length <= 13 -> 40
+            s.length <= 16 -> 32
+            s.length <= 20 -> 26
+            s.length <= 26 -> 21
+            else -> 18
         }
         fun subFontSize(s: String): Int = when {
-            s.length <= 14 -> 24
-            s.length <= 20 -> 19
-            else -> 15
+            s.length <= 14 -> 26
+            s.length <= 20 -> 21
+            else -> 16
         }
         Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
             // display zone — 45% of the body height
-            Column(Modifier.weight(45f)) {
+            Column(Modifier.weight(42f)) {
                 // display — v1.6.27 — FULLY BORDERLESS: no border, no card
                 // tone, no frame of any kind (user report: "the display
                 // should not have visible border") — the numbers sit directly
@@ -486,22 +472,31 @@ fun CalculatorSheet() {
                         .weight(1f),
                     contentAlignment = Alignment.BottomEnd,
                 ) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp)) {
-                        Text(
-                            displaySub ?: "",
-                            fontSize = subFontSize(displaySub ?: "").sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (displaySub == "Error") C.red else C.sub,
-                            textAlign = TextAlign.End,
-                            modifier = Modifier.fillMaxWidth(),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    // sums read left to right in every language
+                    com.callmony.ui.kit.LtrOnly {
+                    Column(Modifier.fillMaxSize().padding(horizontal = 6.dp).padding(top = 12.dp, bottom = 4.dp)) {
+                        // one line under the big number: the running result while
+                        // typing, the sum that made it after "="
+                        val settled = justEvaluated && result != null
+                        val sub: @Composable () -> Unit = {
+                            Text(
+                                displaySub ?: "",
+                                fontSize = subFontSize(displaySub ?: "").sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (displaySub == "Error") C.red else if (settled) C.sub else C.brand,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.fillMaxWidth(),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(top = 4.dp)
-                                .heightIn(min = 46.dp),
+                                // the native field fills what it is given: the
+                                // weight leaves the line below its room
+                                .weight(1f),
+                            contentAlignment = Alignment.BottomEnd,
                         ) {
                             NoImeNumberField(
                                 value = if (justEvaluated && result != null) result!! else expr,
@@ -516,14 +511,16 @@ fun CalculatorSheet() {
                             if (!(justEvaluated && result != null) && expr.isEmpty()) {
                                 Text(
                                     "0",
-                                    fontSize = 40.sp,
-                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 60.sp,
+                                    fontWeight = FontWeight.Medium,
                                     color = C.faint,
                                     textAlign = TextAlign.End,
                                     modifier = Modifier.align(Alignment.BottomEnd),
                                 )
                             }
                         }
+                        sub()
+                    }
                     }
                 }
                 // v1.6.27 — the memory row ONLY inside the ADVANCED panel
@@ -570,8 +567,7 @@ fun CalculatorSheet() {
                             .fillMaxWidth()
                             .weight(0.9f, fill = false)
                             .clip(RoundedCornerShape(16.dp))
-                            .border(1.dp, C.line, RoundedCornerShape(16.dp))
-                            .background(C.card)
+                            .background(C.tile)
                             .heightIn(max = 150.dp)
                             .verticalScroll(rememberScrollState()),
                     ) {
@@ -609,21 +605,11 @@ fun CalculatorSheet() {
             // on narrow/short screens. Keys now FILL THE ROW HEIGHT
             // (weight(1f) × fillMaxHeight) with a slightly tighter 8dp gap —
             // they can never overlap again, at any size.
-            Column(
-                Modifier.padding(top = 12.dp).weight(55f),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            com.callmony.ui.kit.LtrOnly {
+                Column(
+                Modifier.padding(top = 12.dp).weight(58f),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
             ) {
-                // v1.6.26 — the colourful key palette (soft tinted tile +
-                // strong matching glyph). Hues stay inside the app's family
-                // (teal/amber/blue/rose/violet) so nothing clashes with the
-                // brand green reserved for the operators.
-                val numTints = listOf(
-                    Color(0xFF16a085) to Color(0x1f16a085), // teal
-                    Color(0xFF4a7d9b) to Color(0x1f4a7d9b), // blue
-                    Color(0xFF7c5cb8) to Color(0x1f7c5cb8), // violet
-                    Color(0xFFb97d10) to Color(0x1fb97d10), // amber
-                    Color(0xFFc65b6e) to Color(0x1fc65b6e), // rose
-                )
                 val rows = listOf(
                     listOf(
                         CalcKey("AC", CalcKeyKind.CLEAR) { vibrate(longArrayOf(10)); expr = ""; result = null; justEvaluated = false },
@@ -656,27 +642,29 @@ fun CalculatorSheet() {
                         CalcKey("=", CalcKeyKind.EQ) { pressEquals() },
                     ),
                 )
-                var numIdx = 0
                 for (row in rows) {
-                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         for (ck in row) {
+                            // one calm pad: plain digits, tinted operators, one solid =
                             val (fg, bg) = when (ck.kind) {
-                                CalcKeyKind.EQ -> C.onBrand to C.ink
+                                CalcKeyKind.EQ -> C.onBrand to C.brand
                                 CalcKeyKind.OP -> C.brand to C.brandSoft
-                                CalcKeyKind.CLEAR -> C.red to Color(0x1fd64545)
-                                CalcKeyKind.BACK -> C.amber to Color(0x1fb97d10)
-                                CalcKeyKind.PERCENT -> C.blue to Color(0x1f4a7d9b)
-                                CalcKeyKind.NUM -> numTints[numIdx++ % numTints.size].let { it.first to it.second }
+                                CalcKeyKind.CLEAR -> C.red to C.chip
+                                CalcKeyKind.BACK, CalcKeyKind.PERCENT -> C.sub to C.chip
+                                CalcKeyKind.NUM -> C.ink to C.tile
                             }
                             val isHold = ck.kind == CalcKeyKind.BACK
+                            val touch = remember(ck.label) { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                            val down by touch.collectIsPressedAsState()
                             Box(
                                 Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
-                                    .clip(RoundedCornerShape(18.dp))
+                                    .keyDip(down || (isHold && backHeld))
+                                    .clip(CircleShape)
                                     // v1.6.27 — pressed-state on the hold key
                                     // (pointerInput bypasses LocalIndication)
-                                    .background(if (isHold && backHeld) Color(0x33b97d10) else bg)
+                                    .background(if (isHold && backHeld) C.line else bg)
                                     .then(
                                         if (isHold) {
                                             Modifier.pointerInput(Unit) {
@@ -692,15 +680,20 @@ fun CalculatorSheet() {
                                                 )
                                             }
                                         } else {
-                                            Modifier.clickable { ck.onPress() }
+                                            Modifier.clickable(touch, androidx.compose.foundation.LocalIndication.current) { ck.onPress() }
                                         }
                                     ),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text(
+                                if (isHold) com.callmony.ui.kit.MdiIcon("backspace-outline", 24, fg)
+                                else Text(
                                     ck.label,
-                                    fontSize = if (ck.kind == CalcKeyKind.NUM) 25.sp else 22.sp,
-                                    fontWeight = if (ck.kind == CalcKeyKind.EQ || ck.kind == CalcKeyKind.OP) FontWeight.ExtraBold else FontWeight.Bold,
+                                    fontSize = when (ck.kind) {
+                                        CalcKeyKind.OP, CalcKeyKind.EQ -> 32.sp
+                                        CalcKeyKind.CLEAR, CalcKeyKind.PERCENT -> 24.sp
+                                        else -> 28.sp
+                                    },
+                                    fontWeight = FontWeight.Medium,
                                     color = fg,
                                 )
                             }
@@ -708,6 +701,7 @@ fun CalculatorSheet() {
                     }
                 }
             }
+}
             androidx.compose.foundation.layout.Spacer(Modifier.padding(bottom = 14.dp))
         }
     }

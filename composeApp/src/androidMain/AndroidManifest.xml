@@ -117,12 +117,13 @@
         </provider>
 
         <!-- v1.6.26 — SAF file picker host for Restore-from-file: transparent,
-             no history, never surfaces in recents. -->
+             never surfaces in recents. No noHistory here: it would finish the
+             activity as the picker opens and the chosen file never arrives. -->
         <activity
             android:name=".FilePickActivity"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:excludeFromRecents="true"
-            android:noHistory="true"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
             android:exported="false" />
 
         <!-- Reminder alarms re-armed after device reboot -->

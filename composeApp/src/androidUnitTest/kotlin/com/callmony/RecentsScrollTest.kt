@@ -171,9 +171,11 @@ class RecentsScrollTest {
         rule.onNodeWithContentDescription("wallet-outline").performClick()
         rule.waitForIdle()
         rule.waitUntil(timeoutMillis = 10000) { UiStore.tab == "general" }
-        // The General screen hero ("General.") renders with its ledger segment.
+        // The header names the screen (the nav tile carries the same word) and
+        // the ledger segment renders.
         rule.waitUntil(timeoutMillis = 10000) {
-            rule.onAllNodesWithText("General.", substring = true).fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodesWithText("General").fetchSemanticsNodes().size >= 2 &&
+                rule.onAllNodesWithText("Ledger").fetchSemanticsNodes().isNotEmpty()
         }
 
         // …and the Recents tile brings the call list back.

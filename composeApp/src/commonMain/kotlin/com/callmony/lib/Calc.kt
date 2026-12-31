@@ -22,6 +22,15 @@ fun sumPayments(pays: List<Payment>?): Double = r2(pays.orEmpty().sumOf { it.amo
 
 /* ---------------- Ledger ---------------- */
 
+/** Before 1.7 the General tab saved income and expense with type and kind
+ *  swapped (type "income", kind "credit"), so income counted as money out and
+ *  neither showed in the totals. Entries are put right as they are read. */
+fun repairEntryType(e: LedgerEntry): LedgerEntry = when (e.type) {
+    "income" -> e.copy(type = "credit", kind = "income")
+    "expense" -> e.copy(type = "debit", kind = "expense")
+    else -> e
+}
+
 /** remaining on an entry; negative = overpaid → direction flips */
 fun entryRemaining(e: LedgerEntry): Double = r2(e.amount - sumPayments(e.payments))
 
@@ -129,8 +138,7 @@ fun listTotals(l: CalcList): ListTotals {
     val paid = r2(l.items.sumOf { itemPaid(it) })
     val pending = r2(grand - paid)
     val count = l.items.size
-    val paidCount = l.items.count { itemRemaining(it) <= 0.005 && lineTotal(it) > 0 } +
-        l.items.count { lineTotal(it) == 0.0 && it.checked }
+    val paidCount = l.items.count { it.checked || (itemRemaining(it) <= 0.005 && lineTotal(it) > 0) }
     return ListTotals(subtotal, listDiscount, listTax, extra, grand, paid, pending, count, paidCount)
 }
 
@@ -166,14 +174,13 @@ fun nextOccurrence(dueAt: Long, repeat: Repeat, from: Long = now()): Long {
         // sub-day intervals are pure epoch arithmetic
         val stepMs = if (custom.second == "m") custom.first * 60_000L else custom.first * 3_600_000L
         var t = dueAt
-        var guard = 0
-        while (t <= from && guard < 100_000) { t += stepMs; guard++ }
+        if (t <= from) t += ((from - t) / stepMs + 1) * stepMs
         return t
     }
     var next = dateOf(dueAt)
     val f = dateOf(from)
     var guard = 0
-    while (next.time() <= from && guard < 500) {
+    while (next.time() <= from && guard < 20_000) {
         guard++
         next = when {
             repeat == "daily" -> next.addDays(1)
@@ -338,7 +345,7 @@ fun parseExprNote(raw: String): ExprNoteResult {
             "×", "*", "x", "X" -> seq.add('×')
             "÷", "/" -> seq.add('÷')
             else -> {
-                val n = tok.replace(',', '.').toDoubleOrNull()
+                val n = plainNumber(tok).toDoubleOrNull()
                 if (n != null && n.isFinite()) seq.add(n)
             }
         }
@@ -494,7 +501,7 @@ fun calcBreakFold(s: String): String =
  *  ("100 × 2" → 200, then "200 + 300" → 500). */
 data class CalcStep(val expr: String, val value: Double)
 
-private fun latinizeDigits(s: String): String {
+internal fun latinizeDigits(s: String): String {
     val sb = StringBuilder(s.length)
     for (ch in s) {
         val c = ch.code
@@ -635,7 +642,7 @@ fun parseCalcNote(raw: String): CalcNote {
                 // the rest as the number; the marker rides the token
                 val isPct = tok.endsWith("%")
                 val body = if (isPct) tok.dropLast(1) else tok
-                val n = latinizeDigits(body).replace(',', '.').toDoubleOrNull()
+                val n = plainNumber(latinizeDigits(body)).toDoubleOrNull()
                 if (n != null && n.isFinite()) {
                     if (curNum != null) {
                         // adjacent numbers: the fold shows an explicit "+"
@@ -643,7 +650,7 @@ fun parseCalcNote(raw: String): CalcNote {
                         flush()
                     }
                     if (brk) curBrk = true
-                    curNum = latinizeDigits(body).replace(',', '.')
+                    curNum = plainNumber(latinizeDigits(body))
                     curPct = isPct
                 } else if (curNum != null) {
                     after.add(markedTok)
@@ -675,7 +682,7 @@ fun parseCalcNote(raw: String): CalcNote {
         val pre = mutableListOf<String>()
         val post = mutableListOf<String>()
         for (w in words) {
-            val n = latinizeDigits(w).replace(',', '.').toDoubleOrNull()
+            val n = plainNumber(latinizeDigits(w)).toDoubleOrNull()
             if (!seenNumber && n != null && n.isFinite()) seenNumber = true
             else if (!seenNumber) pre.add(w) else post.add(w)
         }
@@ -785,7 +792,7 @@ fun quoteTextNumbers(raw: String, qwerty: Set<Int>): String {
         val tok = raw.substring(i, j)
         val looksNumber = tok.let {
             val b = if (it.endsWith("%")) it.dropLast(1) else it
-            b.replace(',', '.').toDoubleOrNull() != null
+            plainNumber(b).toDoubleOrNull() != null
         }
         val fromQwerty = (i until j).any { it in qwerty }
         val alreadyQuoted = tok.length >= 2 && tok.startsWith("\"") && tok.endsWith("\"")
@@ -843,7 +850,7 @@ fun applyModeSplit(raw: String, qwerty: Set<Int>): String {
                 first = false
                 val subIsNumber = sub.let {
                     val b = if (it.endsWith("%")) it.dropLast(1) else it
-                    b.replace(',', '.').toDoubleOrNull() != null
+                    plainNumber(b).toDoubleOrNull() != null
                 }
                 if (q && subIsNumber) sb.append('"').append(sub).append('"')
                 else sb.append(sub)
@@ -855,7 +862,7 @@ fun applyModeSplit(raw: String, qwerty: Set<Int>): String {
             // is an annotation, never math
             val looksNumber = tok.let {
                 val b = if (it.endsWith("%")) it.dropLast(1) else it
-                b.replace(',', '.').toDoubleOrNull() != null
+                plainNumber(b).toDoubleOrNull() != null
             }
             if (looksNumber && anyQwerty && !alreadyQuoted) {
                 sb.append('"').append(tok).append('"')
@@ -876,7 +883,7 @@ fun evalCalcTokens(tokens: List<CalcToken>): Double? {
     val ops = ArrayList<Char>()
     var lastValidIdx = -1
     tokens.forEachIndexed { i, tk ->
-        val v = tk.number.replace(',', '.').toDoubleOrNull() ?: return@forEachIndexed
+        val v = plainNumber(tk.number).toDoubleOrNull() ?: return@forEachIndexed
         if (lastValidIdx >= 0) {
             // the op that separated the previous valid number from this one
             val prevOp = tokens.getOrNull(lastValidIdx)?.op
@@ -911,7 +918,7 @@ private fun resolvePctValues(
     val out = nums.toMutableList()
     var validIdx = -1
     tokens.forEachIndexed { i, tk ->
-        if (tk.number.replace(',', '.').toDoubleOrNull() == null) return@forEachIndexed
+        if (plainNumber(tk.number).toDoubleOrNull() == null) return@forEachIndexed
         validIdx++
         if (!tk.pct) return@forEachIndexed
         val n = out[validIdx]
@@ -966,7 +973,7 @@ fun calcSteps(tokens: List<CalcToken>): List<CalcStep> {
     val ops = ArrayList<Char>()
     var lastValidIdx = -1
     tokens.forEachIndexed { i, tk ->
-        val v = tk.number.replace(',', '.').toDoubleOrNull() ?: return@forEachIndexed
+        val v = plainNumber(tk.number).toDoubleOrNull() ?: return@forEachIndexed
         if (lastValidIdx >= 0) {
             val prevOp = tokens.getOrNull(lastValidIdx)?.op
             ops.add(prevOp?.get(0) ?: '+')

@@ -169,6 +169,7 @@ class MainActivity : ComponentActivity() {
             }
         } catch (_: Throwable) {
         }
+        if (savedInstanceState == null) openRequestedTab(intent)
         com.callmony.lib.BootTrace.mark("activity.content")
         setContent {
             CallmonyApp()
@@ -179,6 +180,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // v1.6.17 — drives the "lock immediately" autolock option
         com.callmony.lib.UiStore.appInForeground = true
+        com.callmony.lib.UiStore.resumeTick++
         // v1.6.33 — first resume: the UI is up, the launch window is over —
         // safe to arm the post-call observer (see ensureCallLogObserver).
         ensureCallLogObserver()
@@ -192,6 +194,35 @@ class MainActivity : ComponentActivity() {
             // search / Recents / keypad matches without a restart.
             AppStore.maybeRefreshContacts()
         }
+    }
+
+    private var stoppedAt = 0L
+
+    override fun onStart() {
+        super.onStart()
+        val s = AppStore.state.settings
+        if (stoppedAt > 0 && s.pinHash != null && s.autolockMin > 0 &&
+            System.currentTimeMillis() - stoppedAt >= s.autolockMin * 60_000L
+        ) com.callmony.lib.UiStore.locked = true
+        stoppedAt = 0L
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        openRequestedTab(intent)
+    }
+
+    /** A tapped reminder notification lands on the Reminders tab. */
+    private fun openRequestedTab(intent: android.content.Intent?) {
+        val tab = intent?.getStringExtra(EXTRA_OPEN_TAB) ?: return
+        intent.removeExtra(EXTRA_OPEN_TAB)
+        com.callmony.lib.UiStore.closeAll()
+        com.callmony.lib.UiStore.setTab(tab)
+    }
+
+    companion object {
+        const val EXTRA_OPEN_TAB = "openTab"
     }
 
     override fun onPause() {
@@ -208,6 +239,11 @@ class MainActivity : ComponentActivity() {
     // the Persist IO queue, never the main thread. The empty-store guard
     // in AutoBackup makes a not-yet-hydrated or empty session a no-op.
     override fun onStop() {
+        stoppedAt = System.currentTimeMillis()
+        // "Lock immediately" means the moment the app leaves the screen —
+        // nothing private may flash up on the way back in
+        val s = AppStore.state.settings
+        if (s.pinHash != null && s.autolockMin == 0) com.callmony.lib.UiStore.locked = true
         com.callmony.lib.Persist.post {
             com.callmony.lib.AutoBackup.exportIfDue()
         }

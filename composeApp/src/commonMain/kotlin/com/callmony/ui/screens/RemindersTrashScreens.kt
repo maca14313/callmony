@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -56,11 +58,13 @@ import com.callmony.ui.components.ScrollRow
 fun RemindersScreen() {
     val C = C()
     val reminders = AppStore.state.reminders
-    var status by remember { mutableStateOf("overdue") }
+    var status by remember { mutableStateOf("all") }
     var kind by remember { mutableStateOf("all") }
     var notifOn by remember { mutableStateOf<Boolean?>(null) }
 
-    LaunchedEffect(Unit) {
+    // asked again whenever the app comes back (it may have been switched on in
+    // the phone's settings meanwhile)
+    LaunchedEffect(UiStore.resumeTick) {
         notifOn = Platform.notify.hasNotifPermission()
     }
 
@@ -86,20 +90,19 @@ fun RemindersScreen() {
     Column(Modifier.fillMaxSize()) {
         // pinned header
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Column(Modifier.weight(1f)) {
-                Text(t("tab.reminders"), fontSize = F.h2.sp, fontWeight = FontWeight.ExtraBold, color = C.ink)
                 Text(
-                    t("rm.statsLine", mapOf("overdue" to counts.overdue.toString(), "today" to counts.today.toString(), "upcoming" to counts.upcoming.toString())),
+                    t("rm.statsLine", mapOf("o" to counts.overdue.toString(), "t" to counts.today.toString(), "u" to counts.upcoming.toString())),
                     fontSize = F.small.sp,
                     color = C.sub,
                     maxLines = 1,
                 )
             }
-            Btn(small = true, label = t("rm.newReminder"), icon = "plus", onPress = { UiStore.open(Overlay.ReminderEdit(null, "general")) })
+            Btn(small = true, label = t("act.new"), icon = "plus", onPress = { UiStore.open(Overlay.ReminderEdit(null, "general")) })
         }
 
         Column(
@@ -110,73 +113,41 @@ fun RemindersScreen() {
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp),
         ) {
-            // notification status card
-            Card(Modifier.padding(bottom = 12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MdiIcon(
-                        when (notifOn) {
-                            true -> "bell-check-outline"
-                            false -> "bell-off-outline"
-                            else -> "bell-outline"
-                        },
-                        22,
-                        if (notifOn == true) C.green else C.amber,
-                    )
+            // only speaks up while there is something to fix
+            if (notifOn == false) {
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(14.dp)).background(C.cardAlt).padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    MdiIcon("bell-off-outline", 22, C.amber)
                     Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                if (notifOn == true) t("rm.notifOnTitle") else t("rm.turnOnNotifications"),
-                                fontSize = F.small.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = C.ink,
-                            )
-                            Pill(
-                                if (notifOn == true) "ON" else "OFF",
-                                if (notifOn == true) "green" else "amber",
-                                icon = if (notifOn == true) "check-circle-outline" else "alert-outline",
-                            )
-                        }
-                        Text(
-                            if (notifOn == true) t("rm.notifOnHint") else t("rm.notifCardHint"),
-                            fontSize = F.tiny.sp,
-                            color = C.sub,
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
-                    }
-                }
-                if (notifOn != true) {
-                    Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(t("rm.turnOnNotifications"), fontSize = F.small.sp, fontWeight = FontWeight.SemiBold, color = C.ink)
+                        Text(t("rm.notifOffHint"), fontSize = F.tiny.sp, color = C.sub, lineHeight = 18.sp, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
                         Btn(small = true, label = t("rm.turnOn"), onPress = { askNotifications() })
-                        Btn(small = true, label = t("perm.openSettings"), variant = "secondary", onPress = { Platform.share.openUrl("package:com.callmony") })
                     }
                 }
             }
 
-            // status segmented
-            Box(Modifier.padding(bottom = 10.dp)) {
+            Segmented(
+                listOf(
+                    Triple("all", t("act.all"), null),
+                    Triple("overdue", t("rm.overdue"), counts.overdue),
+                    Triple("today", t("rm.today"), counts.today),
+                    Triple("upcoming", t("rm.upcoming"), counts.upcoming),
+                    Triple("done", t("rm.done"), counts.done),
+                ),
+                status,
+            ) { status = it }
+
+            // kinds are worth a filter only once there is more than one
+            val kinds = remember(reminders) { listOf("payment", "todo", "birthday", "followup", "custom").filter { k -> reminders.any { it.deletedAt == null && it.kind == k } } }
+            if (kinds.size > 1) {
                 Segmented(
-                    listOf(
-                        Triple("overdue", t("rm.overdue"), counts.overdue),
-                        Triple("today", t("rm.today"), counts.today),
-                        Triple("upcoming", t("rm.upcoming"), counts.upcoming),
-                        Triple("done", t("rm.done"), counts.done),
-                        Triple("all", t("act.all"), null),
-                    ),
-                    status,
-                ) { status = it }
+                    listOf(Triple("all", t("rm.allKinds"), null)) + kinds.map { k -> Triple(k, t("rm.kind${k.replaceFirstChar { it.uppercase() }}"), null) },
+                    kind,
+                ) { kind = it }
             }
-
-            // kind chips
-            Row(Modifier.padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ScrollRow {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Chip(label = t("rm.allKinds"), active = kind == "all", onPress = { kind = "all" })
-                        listOf("payment", "todo", "birthday", "followup", "custom").forEach { k ->
-                            Chip(label = t("rm.kind${k.replaceFirstChar { it.uppercase() }}"), active = kind == k, onPress = { kind = k })
-                        }
-                    }
-                }
-            }
+            Spacer(Modifier.height(6.dp))
 
             RemindersSection(status = status, kindFilter = kind)
         }
@@ -209,7 +180,7 @@ fun TrashScreen() {
     val rows = remember(state.entries, state.groups, state.lists, state.notes, state.reminders, state.banks) {
         val out = mutableListOf<TrashRow>()
         state.entries.filter { it.deletedAt != null }.forEach { e ->
-            out.add(TrashRow(e.id, "entries", "book-outline", "${e.kind ?: e.type} · ${e.amount}", "${t("misc.entry")} · ${e.date}", e.ownerId, e.deletedAt ?: 0, { AppStore.restoreEntry(e.id) }, { AppStore.purgeEntry(e.id) }))
+            out.add(TrashRow(e.id, "entries", "book-outline", e.calcTitle?.takeIf { it.isNotBlank() } ?: t("lg.${e.kind ?: e.type}"), "${com.callmony.lib.money(e.amount)} · ${com.callmony.lib.fd(e.date)}", e.ownerId, e.deletedAt ?: 0, { AppStore.restoreEntry(e.id) }, { AppStore.purgeEntry(e.id) }))
         }
         state.groups.filter { it.deletedAt != null }.forEach { g ->
             out.add(TrashRow(g.id, "groups", "folder-outline", g.title, t("lg.group"), g.ownerId, g.deletedAt ?: 0, { AppStore.restoreGroup(g.id) }, { AppStore.purgeGroup(g.id) }))
@@ -279,23 +250,24 @@ fun TrashScreen() {
                 })
             }
             visible.forEach { r ->
-                Card(Modifier.padding(bottom = 8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(
-                            Modifier
-                                .size(36.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(C.chip),
-                            contentAlignment = Alignment.Center,
-                        ) { MdiIcon(r.icon, 18, C.sub) }
-                        Column(Modifier.weight(1f)) {
-                            Text(r.title, fontSize = F.body.sp, fontWeight = FontWeight.Bold, color = C.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${r.sub} · ${ownerNameOf(r.ownerId)}", fontSize = F.tiny.sp, color = C.sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        IconBtn("restore", r.restore, size = 34)
-                        IconBtn("trash-can-outline", r.purge, size = 34, danger = true)
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    MdiIcon(r.icon, 22, C.sub)
+                    Column(Modifier.weight(1f)) {
+                        Text(r.title, fontSize = F.body.sp, fontWeight = FontWeight.Medium, color = C.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(listOf(r.sub, ownerNameOf(r.ownerId)).joinToString(" · "), fontSize = F.tiny.sp, color = C.sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    IconBtn("restore", { r.restore(); Toasts.toast(t("tr.restored")) }, size = 40, color = C.brand)
+                    IconBtn("trash-can-outline", {
+                        com.callmony.ui.kit.Confirm.ask(t("tr.deleteForeverTitle"), t("tr.deleteForeverName", mapOf("name" to r.title)), t("act.delete"), danger = true) { ok ->
+                            if (ok) { r.purge(); Toasts.toast(t("tr.deletedForever")) }
+                        }
+                    }, size = 40, danger = true)
                 }
+                Box(Modifier.padding(start = 34.dp).fillMaxWidth().height(1.dp).background(C.line))
             }
         }
     }

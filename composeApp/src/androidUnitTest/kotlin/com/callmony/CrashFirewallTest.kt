@@ -69,7 +69,7 @@ class CrashFirewallTest {
         val text = last.readText()
         assertTrue("the report carries the exception", text.contains("kaboom-1643"))
         assertTrue("the report carries its kind", text.contains("UNCAUGHT EXCEPTION"))
-        assertTrue("the report carries the version", text.contains("1.6"))
+        assertTrue("the report carries the version", text.contains(ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName!!))
         assertTrue("the report carries a stack frame", text.contains("at "))
         assertTrue("the history log grew", File(ctx.filesDir, "crash-history.log").exists())
         assertTrue("the pending marker exists", CrashFirewall.hasPendingReport(ctx))
